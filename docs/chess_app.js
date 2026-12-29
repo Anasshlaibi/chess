@@ -481,15 +481,18 @@
     return "Starting Position";
   }
 
-  function gradeMove(cpBefore, cpAfter, isBest) {
+  function gradeMove(cpBefore, cpAfter, isBest, isBook, isSacrifice) {
     const loss = Math.max(0, cpBefore - cpAfter);
     const acc = Math.max(0, Math.min(100, 103.16 * Math.exp(-0.0045 * loss) - 3.16));
-    if (isBest || loss <= 15) return { label: "Best", sym: "★", color: "#22c55e", acc };
-    if (loss <= 45) return { label: "Excellent", sym: "+", color: "#4ade80", acc };
-    if (loss <= 95) return { label: "Good", sym: "✓", color: "#609664", acc };
-    if (loss <= 180) return { label: "Inaccuracy", sym: "?!", color: "#f59e0b", acc };
-    if (loss <= 320) return { label: "Mistake", sym: "?", color: "#ea580c", acc };
-    return { label: "Blunder", sym: "??", color: "#dc2626", acc };
+    if (isBook && loss <= 35) return { label: "Book", sym: "B", color: "#a88862", acc: 100, msg: "Known opening theory." };
+    if (isSacrifice && loss <= 30 && cpAfter >= -150) return { label: "Brilliant", sym: "!!", color: "#14b8a6", acc: 100, msg: "Brilliant sacrifice! Incredible vision." };
+    if (isBest && (cpAfter - cpBefore) >= 120) return { label: "Great", sym: "!", color: "#3b82f6", acc: 100, msg: "Great move! Huge momentum shift." };
+    if (isBest || loss <= 15) return { label: "Perfect", sym: "★", color: "#22c55e", acc, msg: "Perfect move! Top engine choice." };
+    if (loss <= 45) return { label: "Very Good", sym: "+", color: "#4ade80", acc, msg: "Very good, accurate continuation." };
+    if (loss <= 95) return { label: "Good", sym: "✓", color: "#609664", acc, msg: "Good, solid playable move." };
+    if (loss <= 180) return { label: "Not Good", sym: "?!", color: "#f59e0b", acc, msg: "Not that good — slightly imprecise." };
+    if (loss <= 320) return { label: "Bad", sym: "?", color: "#ea580c", acc, msg: "Bad move — drops noticeable advantage." };
+    return { label: "Blunder", sym: "??", color: "#dc2626", acc, msg: "Big blunder — severe drop in evaluation!" };
   }
 
   function updateUI() {
@@ -539,15 +542,16 @@
       $("botClock").classList.toggle("low-time", clocks[botCol] < 30000);
     }
 
-    // Move list
+    // Move list (shows evaluation for BOTH White and Black moves!)
     const ml = $("moveList");
     ml.innerHTML = "";
     for (let i = 0; i < notes.length; i += 2) {
       const row = document.createElement("div");
       row.className = "move-row";
       const wM = notes[i], bM = notes[i + 1];
-      row.innerHTML = `<span>${i / 2 + 1}. <b>${wM.san}</b> ${bM ? bM.san : ""}</span>` +
-        `<span style="color:${wM.color || "#94a3b8"};font-weight:700">${wM.grade || ""}</span>`;
+      const wBadge = wM.grade ? `<span style="color:${wM.color};font-weight:700;font-size:11px">[${wM.grade}]</span>` : "";
+      const bBadge = (bM && bM.grade) ? `<span style="color:${bM.color};font-weight:700;font-size:11px">[${bM.grade}]</span>` : "";
+      row.innerHTML = `<span>${i / 2 + 1}. <b>${wM.san}</b> ${wBadge} ${bM ? `<b>${bM.san}</b> ${bBadge}` : ""}</span>`;
       ml.appendChild(row);
     }
     ml.scrollTop = ml.scrollHeight;
@@ -791,7 +795,7 @@
       }
     }
     const mover = engine.turn;
-    const preSearch = (!isBot && !puzzleMode) ? searchBest(engine, 2, 0, false) : null;
+    const preSearch = !puzzleMode ? searchBest(engine, 2, 0, false) : null;
     const rec = engine.makeMove(uci);
     if (!rec) return false;
 
@@ -821,18 +825,25 @@
       updateUI(); return true;
     }
 
-    let noteObj = { san: rec.san, grade: isBot ? "Bot" : "", color: "#94a3b8", acc: null };
-    if (!isBot && preSearch) {
+    let noteObj = { san: rec.san, grade: "", color: "#94a3b8", acc: null };
+    if (preSearch) {
       const sign = mover === "w" ? 1 : -1;
-      const g = gradeMove(sign * preSearch.cpWhite, sign * afterCp, preSearch.move === uci);
+      const isBook = engine.history.length <= 8 && detectOpening(engine.history) !== "Starting Position";
+      const isSac = !rec.captured && rec.piece.toLowerCase() !== "p" && rec.piece.toLowerCase() !== "k" &&
+                    engine.isSquareAttacked(rec.r2, rec.c2, engine.turn);
+      const g = gradeMove(sign * preSearch.cpWhite, sign * afterCp, preSearch.move === uci, isBook, isSac);
       noteObj = { san: rec.san, grade: g.label, color: g.color, acc: g.acc };
-      $("gradeBadge").textContent = g.label; $("gradeBadge").style.background = g.color;
-      $("coachNote").textContent = g.label === "Blunder"
-        ? `Blunder! Best was ${preSearch.move} (shown in green).`
-        : `${g.label} move (${rec.san}) — Accuracy ${g.acc.toFixed(0)}%.`;
-      bestArrow = preSearch.move !== uci ? preSearch.move : "";
-      badgeAnim = { r: rec.r2, c: rec.c2, sym: g.sym, color: g.color };
-      if (g.label === "Blunder") { sound.play("blunder"); showToast("😱 Blunder! Check the green arrow.", "#dc2626"); }
+      if (!isBot) {
+        $("gradeBadge").textContent = g.label; $("gradeBadge").style.background = g.color;
+        $("coachNote").textContent = (g.label === "Blunder" || g.label === "Bad" || g.label === "Not Good")
+          ? `${g.msg} Best was ${preSearch.move} (green arrow).`
+          : `${g.msg} (${rec.san}) — Accuracy ${g.acc.toFixed(0)}%.`;
+        bestArrow = preSearch.move !== uci ? preSearch.move : "";
+        badgeAnim = { r: rec.r2, c: rec.c2, sym: g.sym, color: g.color };
+        if (g.label === "Blunder") { sound.play("blunder"); showToast("😱 Blunder! Check the green arrow.", "#dc2626"); }
+        else if (g.label === "Brilliant") { showToast("🔥 Brilliant Move! Incredible vision!", "#14b8a6"); }
+        else if (g.label === "Perfect") { showToast("★ Perfect Move!", "#22c55e"); }
+      }
     }
     notes.push(noteObj);
 

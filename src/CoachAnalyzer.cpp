@@ -223,22 +223,22 @@ EvaluationResult CoachAnalyzer::evaluateMove(
         res.message = "Great move! Turns the evaluation sharply.";
     } else if (isBest || cpLoss <= 15 || wl <= 1.5) {
         res.grade = MoveGrade::Best;
-        res.message = "Engine's top choice.";
+        res.message = "Perfect move! Engine's top choice.";
     } else if (cpLoss <= 45 && wl <= 4.5) {
         res.grade = MoveGrade::Excellent;
-        res.message = "Very accurate continuation.";
+        res.message = "Very good, accurate continuation.";
     } else if (cpLoss <= 95 && wl <= 8.0) {
         res.grade = MoveGrade::Good;
-        res.message = "Solid, playable move.";
+        res.message = "Good, solid playable move.";
     } else if (cpLoss <= 180 && wl <= 13.0) {
         res.grade = MoveGrade::Inaccuracy;
-        res.message = "Slightly imprecise.";
+        res.message = "Not that good - slightly imprecise.";
     } else if (cpLoss <= 320 && wl <= 22.0) {
         res.grade = MoveGrade::Mistake;
-        res.message = "Drops noticeable advantage.";
+        res.message = "Bad move - drops noticeable advantage.";
     } else {
         res.grade = MoveGrade::Blunder;
-        res.message = "Severe drop in evaluation.";
+        res.message = "Big blunder - severe drop in evaluation!";
     }
     return res;
 }
@@ -268,11 +268,11 @@ std::string CoachAnalyzer::gradeToString(MoveGrade grade) {
         case MoveGrade::Book:       return "Book";
         case MoveGrade::Brilliant:  return "Brilliant";
         case MoveGrade::Great:      return "Great";
-        case MoveGrade::Best:       return "Best";
-        case MoveGrade::Excellent:  return "Excellent";
+        case MoveGrade::Best:       return "Perfect";
+        case MoveGrade::Excellent:  return "Very Good";
         case MoveGrade::Good:       return "Good";
-        case MoveGrade::Inaccuracy: return "Inaccuracy";
-        case MoveGrade::Mistake:    return "Mistake";
+        case MoveGrade::Inaccuracy: return "Not Good";
+        case MoveGrade::Mistake:    return "Bad";
         case MoveGrade::Blunder:    return "Blunder";
     }
     return "Good";

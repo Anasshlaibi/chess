@@ -1746,10 +1746,15 @@ void paintScene(HWND hwnd, HDC hdc) {
         SetTextColor(mem, isRev ? Theme::AccentAmb : Theme::TextMain);
         DrawTextW(mem, toWide(line).c_str(), -1, &lr, DT_LEFT | DT_SINGLELINE);
 
-        if (g_notes[i].analyzed && !g_notes[i].isBotMove) {
+        if (g_notes[i].analyzed) {
             SetTextColor(mem, gradeColor(g_notes[i].grade, g_notes[i].gradeLabel));
-            RECT gr = { mBox.right - 106, y, mBox.right - 10, y + 20 };
+            RECT gr = { mBox.right - 134, y, mBox.right - 70, y + 20 };
             DrawTextW(mem, toWide(g_notes[i].gradeLabel).c_str(), -1, &gr, DT_RIGHT | DT_SINGLELINE);
+        }
+        if (i + 1 < g_notes.size() && g_notes[i + 1].analyzed) {
+            SetTextColor(mem, gradeColor(g_notes[i + 1].grade, g_notes[i + 1].gradeLabel));
+            RECT gr2 = { mBox.right - 68, y, mBox.right - 8, y + 20 };
+            DrawTextW(mem, toWide(g_notes[i + 1].gradeLabel).c_str(), -1, &gr2, DT_RIGHT | DT_SINGLELINE);
         }
     }
 
@@ -2237,7 +2242,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     MoveAnnotation& note = g_notes[res.moveIndex];
                     note.analyzed = true;
                     note.grade = ev.grade;
-                    note.gradeLabel = res.isBotMove ? "Bot" : CoachAnalyzer::gradeToString(ev.grade);
+                    note.gradeLabel = CoachAnalyzer::gradeToString(ev.grade);
                     note.winLossPct = ev.winLossPct;
                     note.accuracy = ev.moveAccuracy;
                     note.evalAfterCp = res.afterCp;
