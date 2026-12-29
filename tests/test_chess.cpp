@@ -2,8 +2,10 @@
 #include "../include/CoachAnalyzer.h"
 #include "../include/Puzzles.h"
 #include "../include/SearchEngine.h"
+#include <chrono>
 #include <cstdio>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -255,9 +257,67 @@ void testV2PredictionsThreatsAndPuzzles() {
     }
 }
 
+int plainMinimaxNodes(ChessEngine& e, int depth, uint64_t& nodes) {
+    ++nodes;
+    if (depth <= 0) return (e.turn() == Color::White) ? e.materialBalanceCp() : -e.materialBalanceCp();
+    auto moves = e.allLegalMoves();
+    if (moves.empty()) return e.isKingInCheck(e.turn()) ? -29000 : 0;
+    int best = -30000;
+    for (const auto& u : moves) {
+        if (!e.makeMove(u)) continue;
+        int val = -plainMinimaxNodes(e, depth - 1, nodes);
+        e.undoMove();
+        if (val > best) best = val;
+    }
+    return best;
+}
+
+void runBenchmarks() {
+    std::cout << "\n=== Perft Benchmarks (Initial Position) ===\n";
+    ChessEngine e;
+    const uint64_t expected[4] = { 20ULL, 400ULL, 8902ULL, 197281ULL };
+    for (int d = 1; d <= 4; ++d) {
+        e.reset();
+        auto t0 = std::chrono::steady_clock::now();
+        uint64_t nodes = e.perft(d);
+        auto t1 = std::chrono::steady_clock::now();
+        double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        double nps = (ms > 0.001) ? (static_cast<double>(nodes) / (ms / 1000.0)) : 0.0;
+        std::cout << "PERFT_ROW|" << d << "|" << nodes << "|" << expected[d - 1]
+                  << "|" << std::fixed << std::setprecision(2) << ms
+                  << "|" << static_cast<uint64_t>(nps) << "\n";
+    }
+
+    std::cout << "\n=== AI Search Benchmark (Midgame Tactical Position) ===\n";
+    const std::string midFen = "r1bq1rk1/ppp2ppp/2np1n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQ1RK1 w - - 4 6";
+    SearchEngine ai;
+    for (int d = 1; d <= 5; ++d) {
+        uint64_t mmNodes = 0;
+        double mmMs = 0.0;
+        if (d <= 3) {
+            ChessEngine em;
+            em.loadFen(midFen);
+            auto t0 = std::chrono::steady_clock::now();
+            plainMinimaxNodes(em, d, mmNodes);
+            auto t1 = std::chrono::steady_clock::now();
+            mmMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        }
+        ChessEngine ea;
+        ea.loadFen(midFen);
+        ai.clearTranspositionTable();
+        auto t0 = std::chrono::steady_clock::now();
+        SearchResult sr = ai.analyze(ea, d, 10000, false, false);
+        auto t1 = std::chrono::steady_clock::now();
+        double abMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        std::cout << "AI_ROW|" << d << "|" << mmNodes << "|" << std::fixed << std::setprecision(2) << mmMs
+                  << "|" << sr.nodesSearched << "|" << abMs << "|" << sr.bestMoveUci << "\n";
+    }
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    bool doBench = (argc > 1 && std::string(argv[1]) == "--benchmark");
     std::cout << "=== Chess Coach Pro Automated Test Suite ===\n";
     testPerftBenchmarks();
     testFenAndValidation();
@@ -268,5 +328,6 @@ int main() {
     testV2PredictionsThreatsAndPuzzles();
 
     std::cout << "Passed: " << g_passed << " | Failed: " << g_failed << '\n';
+    if (doBench && g_failed == 0) runBenchmarks();
     return (g_failed == 0) ? 0 : 1;
 }

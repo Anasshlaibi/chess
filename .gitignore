@@ -17,3 +17,7 @@ game.pgn
 .vs/
 Thumbs.db
 .DS_Store
+
+# Generated submission packages
+submission/
+screenshots/

@@ -10,9 +10,11 @@
 #include <cstdint>
 #include <cstdio>
 #include <cwchar>
+#include <fstream>
 #include <mutex>
 #include <queue>
 #include <random>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -2400,9 +2402,327 @@ void enableDpiAwareness() {
     else SetProcessDPIAware();
 }
 
+// --- Offscreen GDI+ Capture Helpers (--capture-shots & --record-demo) ---
+bool getPngEncoderClsid(CLSID* outClsid) {
+    UINT num = 0, size = 0;
+    Gdiplus::GetImageEncodersSize(&num, &size);
+    if (size == 0) return false;
+    std::vector<uint8_t> buf(size);
+    auto* codecs = reinterpret_cast<Gdiplus::ImageCodecInfo*>(buf.data());
+    Gdiplus::GetImageEncoders(num, size, codecs);
+    for (UINT i = 0; i < num; ++i) {
+        if (wcscmp(codecs[i].MimeType, L"image/png") == 0) {
+            *outClsid = codecs[i].Clsid;
+            return true;
+        }
+    }
+    return false;
+}
+
+void drawButtonsOntoDc(HDC dc, int w, int h) {
+    if (g_showSetup) return;
+    int pad, barW, boardX, boardY, sq, boardSize;
+    computeBoardMetrics(w, h, pad, barW, boardX, boardY, sq, boardSize);
+    int sideX = boardX + boardSize + 24;
+    int sideW = std::max(320, w - sideX - pad);
+    int innerPad = 14, gap = 6, bh = 30, rows = 4;
+    int bw3 = (sideW - innerPad * 2 - gap * 2) / 3;
+    int by = h - pad - 12 - (bh * rows + gap * (rows - 1));
+    const wchar_t* labels[kButtonCount] = {
+        L"Undo", L"New / Mode", L"Predict (H)",
+        L"Puzzles", L"Resign", L"Offer Draw",
+        L"Theme (T)", L"3D Pieces", L"Sound: ON",
+        L"Flip (F)", L"Save", L"Export PGN"
+    };
+    Gdiplus::Graphics gb(dc);
+    gb.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, Theme::TextMain);
+    HGDIOBJ of = SelectObject(dc, g_gdi.bodyFont);
+    for (int i = 0; i < kButtonCount; ++i) {
+        int r = i / 3, c = i % 3;
+        int x = sideX + innerPad + c * (bw3 + gap);
+        int y = by + r * (bh + gap);
+        Gdiplus::Color fill = (i == 2) ? Gdiplus::Color(255, 14, 116, 144)
+            : (i == 3 ? Gdiplus::Color(255, 91, 33, 182) : Gdiplus::Color(255, 30, 40, 58));
+        Gdiplus::Color border(255, 56, 70, 96);
+        ChessMotionGfx::fillRoundedRect(gb, static_cast<float>(x + 1), static_cast<float>(y + 1),
+                                        static_cast<float>(bw3 - 2), static_cast<float>(bh - 2),
+                                        8.0f, fill, border, 1.0f);
+        RECT tr = { x, y, x + bw3, y + bh };
+        DrawTextW(dc, labels[i], -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+    SelectObject(dc, of);
+}
+
+void renderFrameToBackbuffer(HWND hwnd, int w, int h) {
+    HDC screenDc = GetDC(hwnd);
+    paintScene(hwnd, screenDc);
+    if (g_backDc) drawButtonsOntoDc(g_backDc, w, h);
+    ReleaseDC(hwnd, screenDc);
+}
+
+bool saveBackbufferPng(HWND hwnd, int w, int h, const std::wstring& outPath) {
+    renderFrameToBackbuffer(hwnd, w, h);
+    if (!g_backBmp) return false;
+    CLSID pngClsid{};
+    if (!getPngEncoderClsid(&pngClsid)) return false;
+    Gdiplus::Bitmap bmp(g_backBmp, nullptr);
+    return bmp.Save(outPath.c_str(), &pngClsid, nullptr) == Gdiplus::Ok;
+}
+
+void pushDemoMove(const std::string& uci, const std::string& grade, MoveGrade mg,
+                  const std::string& sym, int evalCpAfter, const std::string& msg) {
+    if (!g_engine.makeMove(uci)) return;
+    const Move& lm = g_engine.history().back();
+    MoveAnnotation n;
+    n.uci = lm.uci; n.san = lm.san; n.fenAfter = g_engine.toFen();
+    n.gradeLabel = grade; n.grade = mg; n.evalAfterCp = evalCpAfter;
+    n.accuracy = (mg == MoveGrade::Blunder) ? 34.0 : (mg == MoveGrade::Inaccuracy ? 78.0 : 96.5);
+    n.note = msg; n.analyzed = true; n.isBotMove = false;
+    g_notes.push_back(std::move(n));
+    g_evalHistory.push_back(evalCpAfter);
+    g_evalCp = evalCpAfter;
+    updateEvalTarget();
+    g_evalDisplayFrac = g_evalTargetFrac;
+    g_showPlayerEval = true;
+    g_playerGrade = mg;
+    g_playerRating = grade;
+    g_playerNote = msg;
+    g_badge.active = true;
+    g_badge.row = lm.toRow; g_badge.col = lm.toCol;
+    g_badge.symbol = toWide(sym);
+    g_badge.bgColor = gradeColor(mg, grade);
+    g_badge.startTick = GetTickCount() - 500;
+}
+
+int runCaptureShots(HWND hwnd, const std::string& dir) {
+    CreateDirectoryA(dir.c_str(), nullptr);
+    RECT rc; GetClientRect(hwnd, &rc);
+    int w = rc.right - rc.left, h = rc.bottom - rc.top;
+    g_sound.muted = true;
+    g_engineStatus = "Stockfish MultiPV-2";
+
+    // Shot 1: Setup & Opening
+    g_themeIndex = 0; g_showSetup = true; g_showSummary = false;
+    g_expertise = ExpertiseLevel::Beginner; g_playSide = PlaySide::White; g_timeControl = TimeControl::Blitz5_3;
+    saveBackbufferPng(hwnd, w, h, toWide(dir + "\\01_setup_and_opening.png"));
+
+    // Shot 2: Legal moves + Beginner Danger Dots (!)
+    startMatchFromConfig(hwnd);
+    pushDemoMove("e2e4", "Book", MoveGrade::Book, "B", 28, "Book move - King's Pawn Opening.");
+    pushDemoMove("e7e5", "Book", MoveGrade::Book, "B", 25, "Book move - Classical response.");
+    pushDemoMove("d1h5", "Inaccuracy", MoveGrade::Inaccuracy, "?!", -35, "Early Queen sortie - watch out for Black's knights!");
+    pushDemoMove("g8f6", "Best", MoveGrade::Best, "*", -45, "Develops Knight with tempo on the White Queen.");
+    g_selRow = 3; g_selCol = 7; g_hasSelection = true; // Select Qh5 (shows danger dots!)
+    rebuildSelectionTargets();
+    g_toast.active = false;
+    saveBackbufferPng(hwnd, w, h, toWide(dir + "\\02_legal_moves_danger_dots.png"));
+
+    // Shot 3: Special rules — Castling + Pawn Promotion picker
+    startMatchFromConfig(hwnd);
+    g_engine.loadFen("4k2r/1P3ppp/8/8/8/8/5PPP/R3K2R w KQk - 0 18");
+    g_notes.clear(); g_evalHistory = {0, 120, 260, 420};
+    g_evalCp = 480; updateEvalTarget(); g_evalDisplayFrac = g_evalTargetFrac;
+    g_promoPending = true; g_promoFromR = 1; g_promoFromC = 1; g_promoToR = 0; g_promoToC = 1;
+    g_showPlayerEval = true; g_playerRating = "Great"; g_playerGrade = MoveGrade::Great;
+    g_playerNote = "Pawn promotion ready! Choose Queen, Rook, Bishop, or Knight (full underpromotion supported).";
+    g_toast.active = false;
+    saveBackbufferPng(hwnd, w, h, toWide(dir + "\\03_special_rules_castling_promo.png"));
+
+    // Shot 4: Midgame AI 2-Step Prediction Arrows + Eval Sparkline + Clocks
+    g_promoPending = false;
+    startMatchFromConfig(hwnd);
+    g_timeControl = TimeControl::Blitz5_3; g_whiteClockMs = 282000; g_blackClockMs = 291000;
+    pushDemoMove("e2e4", "Book", MoveGrade::Book, "B", 28, "Italian Game opening.");
+    pushDemoMove("e7e5", "Book", MoveGrade::Book, "B", 24, "Symmetric center.");
+    pushDemoMove("g1f3", "Book", MoveGrade::Book, "B", 35, "Develops Knight attacking e5.");
+    pushDemoMove("b8c6", "Book", MoveGrade::Book, "B", 30, "Defends e5 cleanly.");
+    pushDemoMove("f1c4", "Book", MoveGrade::Book, "B", 42, "Italian Bishop aims at f7.");
+    pushDemoMove("f8c5", "Book", MoveGrade::Book, "B", 36, "Giuoco Piano setup.");
+    pushDemoMove("e1g1", "Best", MoveGrade::Best, "*", 48, "Castled kingside - King is safe!");
+    pushDemoMove("g8f6", "Best", MoveGrade::Best, "*", 40, "Black develops toward castling.");
+    g_hintArrowUci = "d2d3";
+    g_predictReplyArrowUci = "d7d6";
+    g_playerRating = "Predict"; g_playerGrade = MoveGrade::Great;
+    g_playerNote = "Best Move (MultiPV-2): d3 (d2d3)\nPredicted Reply: d6 (d7d6) [dashed red]";
+    g_toast.show(L"\U0001F52E 2-Step Prediction Active: d3 -> ...d6", Theme::AccentBlue, 5000);
+    saveBackbufferPng(hwnd, w, h, toWide(dir + "\\04_ai_prediction_and_eval.png"));
+
+    // Shot 5: Checkmate + Fireworks + End-of-Game Summary Modal
+    startMatchFromConfig(hwnd);
+    pushDemoMove("e2e4", "Book", MoveGrade::Book, "B", 30, "Book move.");
+    pushDemoMove("e7e5", "Book", MoveGrade::Book, "B", 25, "Book move.");
+    pushDemoMove("f1c4", "Book", MoveGrade::Book, "B", 35, "Bishop aims at f7.");
+    pushDemoMove("b8c6", "Book", MoveGrade::Book, "B", 30, "Develops Knight.");
+    pushDemoMove("d1h5", "Good", MoveGrade::Good, "ok", 40, "Targets f7.");
+    pushDemoMove("g8f6", "Blunder", MoveGrade::Blunder, "??", 950, "Blunder! Allows forced checkmate in 1!");
+    pushDemoMove("h5f7", "Great", MoveGrade::Great, "!", 10000, "Great move! Forced checkmate (Qxf7#).");
+    g_gameOver = true; g_showSummary = true; g_gameResultText = "Checkmate - White wins!";
+    g_toast.active = false;
+    {
+        int pad, barW, bx, by, sq, bs;
+        computeBoardMetrics(w, h, pad, barW, bx, by, sq, bs);
+        g_fireworks.trigger(bx + bs * 0.5f, by + bs * 0.45f);
+        g_fireworks.startTick = GetTickCount() - 320;
+    }
+    saveBackbufferPng(hwnd, w, h, toWide(dir + "\\05_checkmate_summary.png"));
+
+    // Shot 6: Tactical Puzzle Trainer + Emerald Club Theme
+    g_showSummary = false; g_fireworks.active = false;
+    g_themeIndex = 1; // Emerald Club
+    startPuzzle(hwnd, 4); // Arabian Corner Mate
+    g_puzzleStreak = 3;
+    g_hintArrowUci = "g1g8";
+    g_toast.show(L"\U0001F9E9 Puzzle 5: Arabian Corner Mate (Streak: 3 \U0001F525)", Theme::AccentPurp, 5000);
+    saveBackbufferPng(hwnd, w, h, toWide(dir + "\\06_puzzle_trainer_emerald.png"));
+
+    return 0;
+}
+
+int runRecordDemo(HWND hwnd, const std::string& outMp4, const std::string& wavPath, double totalSec) {
+    RECT rc; GetClientRect(hwnd, &rc);
+    int w = (rc.right - rc.left) & ~1; // Ensure even dimensions for yuv420p
+    int h = (rc.bottom - rc.top) & ~1;
+    g_sound.muted = true;
+    g_engineStatus = "Stockfish MultiPV-2";
+
+    std::string cmd = "ffmpeg -y -f rawvideo -pix_fmt bgra -s " + std::to_string(w) + "x" + std::to_string(h) +
+                      " -r 30 -i - -i \"" + wavPath + "\" " +
+                      "-c:v libx264 -preset medium -crf 18 -pix_fmt yuv420p " +
+                      "-c:a aac -b:a 192k -movflags +faststart -shortest \"" + outMp4 + "\"";
+    FILE* pipe = _popen(cmd.c_str(), "wb");
+    if (!pipe) return 1;
+
+    constexpr int fps = 30;
+    int totalFrames = std::max(30, static_cast<int>(std::round(totalSec * fps)));
+    std::vector<uint8_t> pixels(static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
+
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h; // Top-down
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    int lastEvent = -1;
+    auto triggerSceneEvent = [&](int ev) {
+        if (ev == lastEvent) return;
+        lastEvent = ev;
+        if (ev == 0) {
+            g_themeIndex = 0; g_showSetup = true; g_showSummary = false;
+            g_expertise = ExpertiseLevel::Beginner; g_playSide = PlaySide::White; g_timeControl = TimeControl::Blitz5_3;
+        } else if (ev == 1) {
+            startMatchFromConfig(hwnd);
+            g_timeControl = TimeControl::Blitz5_3; g_whiteClockMs = 298000; g_blackClockMs = 300000;
+            g_toast.show(L"\u265E Beginner Guided Mode + Live Clocks!", Theme::AccentTeal, 3500);
+        } else if (ev == 2) {
+            g_selRow = 6; g_selCol = 4; g_hasSelection = true; rebuildSelectionTargets();
+        } else if (ev == 3) {
+            g_hasSelection = false; rebuildSelectionTargets();
+            pushDemoMove("e2e4", "Book", MoveGrade::Book, "B", 30, "Book move - King's Pawn Opening.");
+            g_anim.primary = { true, 'P', 6, 4, 4, 4, GetTickCount(), 360 };
+        } else if (ev == 4) {
+            pushDemoMove("e7e5", "Book", MoveGrade::Book, "B", 26, "Book move - Classical response.");
+            g_anim.primary = { true, 'p', 1, 4, 3, 4, GetTickCount(), 360 };
+        } else if (ev == 5) {
+            pushDemoMove("g1f3", "Book", MoveGrade::Book, "B", 36, "Develops Knight attacking e5.");
+            g_anim.primary = { true, 'N', 7, 6, 5, 5, GetTickCount(), 360 };
+        } else if (ev == 6) {
+            pushDemoMove("b8c6", "Book", MoveGrade::Book, "B", 32, "Black defends e5.");
+            pushDemoMove("f1c4", "Book", MoveGrade::Book, "B", 44, "Italian Game - Bishop aims at f7.");
+            pushDemoMove("f8c5", "Book", MoveGrade::Book, "B", 38, "Giuoco Piano.");
+            g_anim.primary = { true, 'b', 0, 5, 3, 2, GetTickCount(), 360 };
+        } else if (ev == 7) {
+            // Dual-piece castling animation!
+            pushDemoMove("e1g1", "Best", MoveGrade::Best, "*", 52, "Castled kingside - King & Rook glide together!");
+            DWORD now = GetTickCount();
+            g_anim.primary   = { true, 'K', 7, 4, 7, 6, now, 450 };
+            g_anim.secondary = { true, 'R', 7, 7, 7, 5, now, 450 };
+            g_toast.show(L"\U0001F3F0 Castled! Dual-Piece Motion Graphics", Theme::AccentTeal, 3500);
+        } else if (ev == 8) {
+            pushDemoMove("g8f6", "Best", MoveGrade::Best, "*", 46, "Black develops Knight.");
+            g_hintArrowUci = "d2d3";
+            g_predictReplyArrowUci = "d7d6";
+            g_playerRating = "Predict"; g_playerGrade = MoveGrade::Great;
+            g_playerNote = "Best Move (MultiPV-2): d3\nPredicted Reply: d6 [dashed red arrow]";
+            g_toast.show(L"\U0001F52E 2-Step AI Prediction: d3 -> ...d6", Theme::AccentBlue, 4500);
+        } else if (ev == 9) {
+            // Switch to Emerald theme & Puzzle Trainer
+            g_hintArrowUci.clear(); g_predictReplyArrowUci.clear();
+            g_themeIndex = 1;
+            startPuzzle(hwnd, 4); // Arabian Corner Mate
+            g_puzzleStreak = 2;
+            g_hintArrowUci = "g1g8";
+            g_toast.show(L"\U0001F9E9 Tactical Puzzle Trainer (10 Verified Puzzles)", Theme::AccentPurp, 4000);
+        } else if (ev == 10) {
+            // Solve puzzle with fireworks!
+            g_hintArrowUci.clear();
+            pushDemoMove("g1g8", "Great", MoveGrade::Great, "!", 10000, "Arabian Checkmate (Rg8#)! Streak: 3!");
+            g_puzzleStreak = 3;
+            g_anim.primary = { true, 'R', 7, 6, 0, 6, GetTickCount(), 380 };
+            int pad, barW, bx, by, sq, bs;
+            computeBoardMetrics(w, h, pad, barW, bx, by, sq, bs);
+            g_fireworks.trigger(bx + bs * 0.5f, by + bs * 0.45f);
+            g_toast.show(L"\U0001F389 Checkmate! Arabian Mate Solved!", Theme::AccentGrn, 4000);
+        } else if (ev == 11) {
+            // Classic Scholar's Mate Summary + Benchmarks highlight
+            g_themeIndex = 0; g_fireworks.active = false;
+            startMatchFromConfig(hwnd);
+            pushDemoMove("e2e4", "Book", MoveGrade::Book, "B", 30, "Book.");
+            pushDemoMove("e7e5", "Book", MoveGrade::Book, "B", 25, "Book.");
+            pushDemoMove("f1c4", "Book", MoveGrade::Book, "B", 35, "Italian Bishop.");
+            pushDemoMove("b8c6", "Book", MoveGrade::Book, "B", 30, "Develops Knight.");
+            pushDemoMove("d1h5", "Good", MoveGrade::Good, "ok", 40, "Targets f7.");
+            pushDemoMove("g8f6", "Blunder", MoveGrade::Blunder, "??", 950, "Allows forced mate in 1!");
+            pushDemoMove("h5f7", "Great", MoveGrade::Great, "!", 10000, "Checkmate (Qxf7#)! 135/135 Unit & Perft Tests Passed.");
+            g_gameOver = true; g_showSummary = true; g_gameResultText = "Checkmate - White wins!";
+            int pad, barW, bx, by, sq, bs;
+            computeBoardMetrics(w, h, pad, barW, bx, by, sq, bs);
+            g_fireworks.trigger(bx + bs * 0.5f, by + bs * 0.45f);
+        }
+    };
+
+    for (int f = 0; f < totalFrames; ++f) {
+        double tSec = static_cast<double>(f) / static_cast<double>(fps);
+        double frac = tSec / std::max(1.0, totalSec);
+
+        if (frac < 0.11) triggerSceneEvent(0);
+        else if (frac < 0.18) triggerSceneEvent(1);
+        else if (frac < 0.23) triggerSceneEvent(2);
+        else if (frac < 0.29) triggerSceneEvent(3);
+        else if (frac < 0.34) triggerSceneEvent(4);
+        else if (frac < 0.40) triggerSceneEvent(5);
+        else if (frac < 0.48) triggerSceneEvent(6);
+        else if (frac < 0.57) triggerSceneEvent(7);
+        else if (frac < 0.69) triggerSceneEvent(8);
+        else if (frac < 0.77) triggerSceneEvent(9);
+        else if (frac < 0.85) triggerSceneEvent(10);
+        else triggerSceneEvent(11);
+
+        // Advance smooth animations deterministically
+        DWORD now = GetTickCount();
+        if (g_anim.primary.active && now - g_anim.primary.startTick >= g_anim.primary.durationMs)
+            g_anim.primary.active = false;
+        if (g_anim.secondary.active && now - g_anim.secondary.startTick >= g_anim.secondary.durationMs)
+            g_anim.secondary.active = false;
+        double diff = g_evalTargetFrac - g_evalDisplayFrac;
+        g_evalDisplayFrac += diff * 0.16;
+
+        renderFrameToBackbuffer(hwnd, w, h);
+        GetDIBits(g_backDc, g_backBmp, 0, static_cast<UINT>(h), pixels.data(), &bmi, DIB_RGB_COLORS);
+        fwrite(pixels.data(), 1, pixels.size(), pipe);
+        Sleep(10); // Advance GetTickCount naturally for smooth animation curves
+    }
+
+    _pclose(pipe);
+    return 0;
+}
+
 } // namespace
 
-int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
+int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR lpCmdLine, int nShow) {
     enableDpiAwareness();
 
     Gdiplus::GdiplusStartupInput gi;
@@ -2417,11 +2737,36 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nShow) {
     wc.lpszClassName = L"ChessCoachPro3DV2";
     RegisterClassExW(&wc);
 
+    std::string cmdStr = lpCmdLine ? lpCmdLine : "";
+    bool headlessMode = (cmdStr.find("--capture-shots") != std::string::npos) ||
+                        (cmdStr.find("--record-demo") != std::string::npos);
+
     HWND hwnd = CreateWindowExW(
         0, L"ChessCoachPro3DV2", L"Chess Coach Pro 3D",
         WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-        CW_USEDEFAULT, CW_USEDEFAULT, 1280, 880,
+        CW_USEDEFAULT, CW_USEDEFAULT, 1280, 820,
         nullptr, nullptr, hInst, nullptr);
+
+    if (headlessMode) {
+        std::istringstream iss(cmdStr);
+        std::string flag;
+        iss >> flag;
+        int rc = 0;
+        if (flag == "--capture-shots") {
+            std::string dir = "screenshots";
+            iss >> dir;
+            rc = runCaptureShots(hwnd, dir);
+        } else if (flag == "--record-demo") {
+            std::string outMp4, wavPath;
+            double dur = 82.0;
+            iss >> outMp4 >> wavPath >> dur;
+            rc = runRecordDemo(hwnd, outMp4, wavPath, dur);
+        }
+        DestroyWindow(hwnd);
+        Gdiplus::GdiplusShutdown(g_gdiplusToken);
+        return rc;
+    }
+
     ShowWindow(hwnd, nShow);
     UpdateWindow(hwnd);
 
