@@ -1,0 +1,19 @@
+# Build artifacts
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.o
+chess_tests.exe
+test_export_tmp.pgn
+moves_save.txt
+game_export.pgn
+game.txt
+game.pgn
+
+# Editor / OS
+.vscode/
+.vs/
+Thumbs.db
+.DS_Store

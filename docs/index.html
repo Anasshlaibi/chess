@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chess Coach Pro 3D</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Column: Eval Bar + Profile Bars + 3D Tabletop -->
+    <div class="board-column">
+      <div class="eval-bar-wrap" title="Live Evaluation">
+        <div id="evalWhiteFill" class="eval-white-fill" style="height: 50%"></div>
+        <span id="evalBarLabel" class="eval-bar-label">0.0</span>
+      </div>
+
+      <div class="board-stack">
+        <!-- Top Player Bar -->
+        <div id="topProfileBar" class="profile-bar">
+          <div class="profile-left">
+            <span id="topName" class="profile-name">🤖 AI Coach Bot (Lv 2)</span>
+            <span id="topThinking" class="thinking-pill hidden">Thinking...</span>
+          </div>
+          <div id="topCaptured" class="captured-strip"></div>
+          <div id="topClock" class="clock-box hidden">05:00</div>
+        </div>
+
+        <!-- 3D Beveled Board Container -->
+        <div id="boardFrame" class="board-frame theme-walnut">
+          <div id="toastBanner" class="toast-banner hidden"></div>
+          <canvas id="chessCanvas" width="600" height="600"></canvas>
+
+          <!-- Promotion Picker -->
+          <div id="promoModal" class="overlay-card hidden">
+            <div class="overlay-title">Promote Pawn</div>
+            <div id="promoChoices" class="promo-row"></div>
+          </div>
+
+          <!-- Game Over Summary -->
+          <div id="summaryModal" class="overlay-card hidden">
+            <div id="summaryTitle" class="overlay-title">🏆 Checkmate!</div>
+            <div id="summaryStats" class="summary-stats"></div>
+            <div class="modal-actions">
+              <button id="btnRematch" class="cta-btn cta-green">🔄 Rematch</button>
+              <button id="btnReview" class="cta-btn cta-blue">🔍 Review</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom Player Bar -->
+        <div id="botProfileBar" class="profile-bar">
+          <div class="profile-left">
+            <span id="botName" class="profile-name">♔ You (Beginner)</span>
+          </div>
+          <div id="botCaptured" class="captured-strip"></div>
+          <div id="botClock" class="clock-box hidden">05:00</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right Column: Glassmorphic Coaching Dashboard -->
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <div>
+          <h1 id="sidebarTitle">Chess Coach Pro 3D</h1>
+          <div id="openingLabel" class="opening-label">Opening: Starting Position</div>
+        </div>
+        <span id="themeBadge" class="pill-tag">Royal Walnut</span>
+      </div>
+
+      <div class="stats-row">
+        <span id="evalSummary">Eval: +0.00</span>
+        <span id="accSummary">Accuracy — W: 100% | B: 100%</span>
+      </div>
+
+      <!-- Coach Feedback Card -->
+      <div class="coach-card">
+        <div class="coach-top">
+          <span id="gradeBadge" class="grade-badge">Ready</span>
+          <span id="coachSub" class="coach-sub">Guided Mode</span>
+        </div>
+        <p id="coachNote" class="coach-note">Choose your expertise level to begin playing!</p>
+      </div>
+
+      <!-- Live Eval Sparkline Graph -->
+      <div class="graph-card">
+        <canvas id="evalGraphCanvas" width="320" height="64"></canvas>
+      </div>
+
+      <!-- SAN Move History -->
+      <div id="moveList" class="move-list"></div>
+
+      <!-- Control Grid -->
+      <div class="controls-grid">
+        <button id="btnUndo" class="ctrl-btn">Undo</button>
+        <button id="btnSetup" class="ctrl-btn">New / Mode</button>
+        <button id="btnPredict" class="ctrl-btn accent-cyan">Predict (H)</button>
+        <button id="btnPuzzles" class="ctrl-btn accent-purple">Puzzles</button>
+        <button id="btnResign" class="ctrl-btn">Resign</button>
+        <button id="btnDraw" class="ctrl-btn">Offer Draw</button>
+        <button id="btnTheme" class="ctrl-btn">Theme (T)</button>
+        <button id="btnSound" class="ctrl-btn">Sound: ON</button>
+        <button id="btnFlip" class="ctrl-btn">Flip (F)</button>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Startup Setup Modal -->
+  <div id="setupBackdrop" class="setup-backdrop">
+    <div class="setup-modal">
+      <h2>♚ Chess Coach Pro 3D</h2>
+      <p class="setup-sub">Choose your expertise, side, and time control to begin</p>
+
+      <div class="setup-section">
+        <div class="section-label">1. YOUR EXPERTISE LEVEL</div>
+        <div class="choice-grid" data-group="expertise">
+          <button class="choice-card active" data-val="beginner">
+            <strong>🌱 Beginner</strong>
+            <span>Threats + Danger Dots</span>
+          </button>
+          <button class="choice-card" data-val="intermediate">
+            <strong>⚔️ Intermediate</strong>
+            <span>Smart Coach + Hints</span>
+          </button>
+          <button class="choice-card" data-val="master">
+            <strong>👑 Master</strong>
+            <span>Pure Challenge</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="setup-section">
+        <div class="section-label">2. CHOOSE YOUR SIDE</div>
+        <div class="choice-grid" data-group="side">
+          <button class="choice-card active" data-val="white"><strong>♔ Play White</strong></button>
+          <button class="choice-card" data-val="black"><strong>♚ Play Black</strong></button>
+          <button class="choice-card" data-val="two"><strong>👥 2-Player</strong></button>
+        </div>
+      </div>
+
+      <div class="setup-section">
+        <div class="section-label">3. TIME CONTROL</div>
+        <div class="choice-grid" data-group="time">
+          <button class="choice-card active" data-val="casual"><strong>∞ Casual</strong></button>
+          <button class="choice-card" data-val="blitz"><strong>⚡ 5+3 Blitz</strong></button>
+          <button class="choice-card" data-val="rapid"><strong>⏱ 10+5 Rapid</strong></button>
+        </div>
+      </div>
+
+      <div class="setup-cta-row">
+        <button id="btnStartMatch" class="cta-btn cta-green">▶ Start Match</button>
+        <button id="btnStartPuzzles" class="cta-btn cta-purple">🧩 Puzzle Trainer</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="chess_app.js"></script>
+</body>
+</html>
