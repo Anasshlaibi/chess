@@ -3,10 +3,10 @@
   "use strict";
 
   const THEMES = [
-    { id: "walnut",   name: "Royal Walnut",  cls: "theme-walnut",   light: "#f0d9b5", dark: "#a6724c", from: "#e0c678", to: "#f4da60", sel: "#cda24a" },
-    { id: "emerald",  name: "Emerald Club",  cls: "theme-emerald",  light: "#eeeed2", dark: "#709252", from: "#d6e092", to: "#f6f669", sel: "#baca44" },
-    { id: "midnight", name: "Midnight Blue", cls: "theme-midnight", light: "#dee5ec", dark: "#5c7a9c", from: "#a4c6e2", to: "#74b6f0", sel: "#4c98e0" },
-    { id: "obsidian", name: "Obsidian Gold", cls: "theme-obsidian", light: "#eceae4", dark: "#686a76", from: "#ccc49c", to: "#e8d674", sel: "#ae9ad6" }
+    { id: "walnut",   name: "Classic Caramel", cls: "theme-walnut",   light: "#f3e0be", dark: "#a26e4b", from: "#e8ce86", to: "#f6de6c", sel: "#d2a64e" },
+    { id: "emerald",  name: "Emerald Club",    cls: "theme-emerald",  light: "#eeeed2", dark: "#709252", from: "#d6e092", to: "#f6f669", sel: "#baca44" },
+    { id: "midnight", name: "Midnight Blue",   cls: "theme-midnight", light: "#dee5ec", dark: "#5c7a9c", from: "#a4c6e2", to: "#74b6f0", sel: "#4c98e0" },
+    { id: "obsidian", name: "Obsidian Gold",   cls: "theme-obsidian", light: "#eceae4", dark: "#686a76", from: "#ccc49c", to: "#e8d674", sel: "#ae9ad6" }
   ];
 
   const PUZZLES = [
@@ -596,29 +596,127 @@
     ctx.restore();
   }
 
+  // Bold, chunky, glossy vector piece renderer matching the reference artwork 1:1
   function drawPiece(p, x, y, sq, lift = 0) {
     const isW = p === p.toUpperCase();
+    const kind = p.toLowerCase();
     ctx.save();
     const cx = x + sq * 0.5, cy = y + sq * 0.5;
-    // Directional 3D drop shadow
-    ctx.fillStyle = `rgba(0,0,0,${Math.max(0.18, 0.42 - lift * 0.15)})`;
+    const s = sq / 100;
+
+    // Grounded soft shadow
+    ctx.fillStyle = `rgba(0,0,0,${Math.max(0.18, 0.34 - lift * 0.12)})`;
     ctx.beginPath();
-    ctx.ellipse(cx + 4 + lift * 6, y + sq * 0.84 + lift * 5, sq * (0.31 + lift * 0.05), sq * 0.09, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + (3.5 + lift * 6) * s, cy + (37 + lift * 6) * s, 34 * s, (6 + lift * 2) * s, 0, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.translate(cx, cy - lift * sq * 0.12);
-    const sc = 1 + lift * 0.12;
+    const sc = s * (1 + lift * 0.12);
     ctx.scale(sc, sc);
-    ctx.font = `bold ${Math.round(sq * 0.78)}px "Segoe UI Symbol", "DejaVu Sans", serif`;
-    ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    ctx.lineWidth = Math.max(2.5, sq * 0.05);
-    ctx.strokeStyle = isW ? "#2b241d" : "#e2e8f0";
-    ctx.strokeText(GLYPHS[p], 0, 2);
-    const grad = ctx.createLinearGradient(0, -sq * 0.35, 0, sq * 0.35);
-    if (isW) { grad.addColorStop(0, "#fffdf5"); grad.addColorStop(0.55, "#ebe4d2"); grad.addColorStop(1, "#bfb296"); }
-    else     { grad.addColorStop(0, "#687080"); grad.addColorStop(0.5, "#333844"); grad.addColorStop(1, "#14161c"); }
+
+    const grad = ctx.createLinearGradient(-34, -42, 34, 38);
+    if (isW) { grad.addColorStop(0, "#f8f6ee"); grad.addColorStop(0.55, "#ebe7da"); grad.addColorStop(1, "#cec8b8"); }
+    else     { grad.addColorStop(0, "#444a56"); grad.addColorStop(0.55, "#2c3038"); grad.addColorStop(1, "#1a1d24"); }
+
+    const strokeCol = isW ? "#262424" : "#101216";
+    const hiCol = isW ? "rgba(255,255,255,0.88)" : "rgba(158,168,186,0.58)";
+
     ctx.fillStyle = grad;
-    ctx.fillText(GLYPHS[p], 0, 2);
+    ctx.strokeStyle = strokeCol;
+    ctx.lineWidth = 7.6;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+
+    const drawHighlightArc = (hx, hy, hr, a1, a2) => {
+      ctx.save();
+      ctx.strokeStyle = hiCol;
+      ctx.lineWidth = 3.0;
+      ctx.beginPath(); ctx.arc(hx, hy, hr, a1, a2); ctx.stroke();
+      ctx.restore();
+    };
+
+    if (kind === "p") {
+      ctx.beginPath();
+      ctx.moveTo(-31, 34);
+      ctx.bezierCurveTo(-31, 18, -22, 5, -14, -2);
+      ctx.bezierCurveTo(-22, -9, -23, -28, 1, -36);
+      ctx.bezierCurveTo(23, -28, 22, -9, 14, -2);
+      ctx.bezierCurveTo(22, 5, 31, 18, 31, 34);
+      ctx.bezierCurveTo(16, 39, -16, 39, -31, 34);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.save();
+      ctx.strokeStyle = isW ? "rgba(170,164,150,0.6)" : "rgba(140,150,168,0.6)";
+      ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.moveTo(-12, -2); ctx.lineTo(12, -2); ctx.stroke();
+      ctx.restore();
+      drawHighlightArc(-4, -21, 9, Math.PI * 1.05, Math.PI * 1.48);
+    } else if (kind === "r") {
+      ctx.beginPath();
+      ctx.moveTo(-31, 34); ctx.lineTo(-27, 23); ctx.lineTo(-23, -12); ctx.lineTo(-29, -16);
+      ctx.lineTo(-29, -34); ctx.lineTo(-15, -34); ctx.lineTo(-15, -24); ctx.lineTo(-7, -24);
+      ctx.lineTo(-7, -34); ctx.lineTo(7, -34); ctx.lineTo(7, -24); ctx.lineTo(15, -24);
+      ctx.lineTo(15, -34); ctx.lineTo(29, -34); ctx.lineTo(29, -16); ctx.lineTo(23, -12);
+      ctx.lineTo(27, 23); ctx.lineTo(31, 34);
+      ctx.bezierCurveTo(16, 39, -16, 39, -31, 34);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.save();
+      ctx.strokeStyle = hiCol; ctx.lineWidth = 3.0;
+      ctx.beginPath(); ctx.moveTo(-16, -6); ctx.lineTo(-18, 22); ctx.stroke();
+      ctx.restore();
+    } else if (kind === "n") {
+      ctx.beginPath();
+      ctx.moveTo(-29, 34);
+      ctx.bezierCurveTo(-27, 18, -18, 6, -11, 0);
+      ctx.bezierCurveTo(-18, 3, -26, 6, -35, -6);
+      ctx.bezierCurveTo(-37, -15, -28, -26, -7, -33);
+      ctx.lineTo(-7, -41); ctx.lineTo(5, -33);
+      ctx.bezierCurveTo(22, -30, 33, -14, 30, 34);
+      ctx.bezierCurveTo(15, 39, -15, 39, -29, 34);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = isW ? strokeCol : "rgba(175,185,202,0.85)";
+      ctx.beginPath(); ctx.arc(-16, -18, 3.2, 0, Math.PI * 2); ctx.fill();
+      drawHighlightArc(-10, -13, 14, Math.PI * 1.12, Math.PI * 1.52);
+    } else if (kind === "b") {
+      ctx.beginPath();
+      ctx.moveTo(-29, 34);
+      ctx.bezierCurveTo(-33, 14, -29, -10, -12, -28);
+      ctx.bezierCurveTo(-5, -34, 2, -37, 6, -24);
+      ctx.bezierCurveTo(0, -13, -6, -3, 8, 7);
+      ctx.bezierCurveTo(16, 7, 20, -3, 18, -19);
+      ctx.bezierCurveTo(29, -4, 32, 16, 29, 34);
+      ctx.bezierCurveTo(15, 39, -15, 39, -29, 34);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0.5, -38.5, 6.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      drawHighlightArc(-8, -3, 16, Math.PI * 0.95, Math.PI * 1.38);
+    } else if (kind === "q") {
+      ctx.beginPath();
+      ctx.moveTo(-28, 34);
+      ctx.bezierCurveTo(-33, 14, -35, -2, -36, -16);
+      ctx.lineTo(-16, 4); ctx.lineTo(0, -24); ctx.lineTo(16, 4); ctx.lineTo(36, -16);
+      ctx.bezierCurveTo(35, -2, 33, 14, 28, 34);
+      ctx.bezierCurveTo(15, 39, -15, 39, -28, 34);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      for (const [bx, by] of [[-36, -20], [0, -30], [36, -20]]) {
+        ctx.beginPath(); ctx.arc(bx, by, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      }
+      drawHighlightArc(-12, 16, 12, Math.PI * 0.95, Math.PI * 1.35);
+    } else if (kind === "k") {
+      ctx.beginPath();
+      ctx.moveTo(-6, -20); ctx.lineTo(-6, -30); ctx.lineTo(-15, -30); ctx.lineTo(-15, -40);
+      ctx.lineTo(-6, -40); ctx.lineTo(-6, -47); ctx.lineTo(6, -47); ctx.lineTo(6, -40);
+      ctx.lineTo(15, -40); ctx.lineTo(15, -30); ctx.lineTo(6, -30); ctx.lineTo(6, -20);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(-28, 34);
+      ctx.bezierCurveTo(-36, 16, -42, 0, -37, -15);
+      ctx.bezierCurveTo(-32, -25, -12, -25, 0, -11);
+      ctx.bezierCurveTo(12, -25, 32, -25, 37, -15);
+      ctx.bezierCurveTo(42, 0, 36, 16, 28, 34);
+      ctx.bezierCurveTo(15, 39, -15, 39, -28, 34);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      drawHighlightArc(-18, -2, 14, Math.PI * 0.95, Math.PI * 1.42);
+    }
     ctx.restore();
   }
 

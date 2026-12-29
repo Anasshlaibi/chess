@@ -38,10 +38,10 @@ struct BoardTheme {
 };
 
 inline constexpr std::array<BoardTheme, 4> kThemes = {{
-    { L"Royal Walnut",  RGB(240, 217, 181), RGB(166, 114, 76),  RGB(224, 198, 120), RGB(244, 218, 96),  RGB(205, 162, 74),  RGB(62, 38, 24),   RGB(98, 62, 38),  RGB(212, 175, 96)  },
-    { L"Emerald Club",  RGB(238, 238, 210), RGB(112, 146, 82),  RGB(214, 224, 146), RGB(246, 246, 105), RGB(186, 202, 68),  RGB(34, 52, 36),   RGB(56, 84, 54),  RGB(198, 182, 116) },
-    { L"Midnight Blue", RGB(222, 229, 236), RGB(92, 122, 156),  RGB(164, 198, 226), RGB(116, 182, 240), RGB(76, 152, 224),  RGB(24, 34, 50),   RGB(44, 62, 88),  RGB(148, 184, 220) },
-    { L"Obsidian Gold", RGB(236, 234, 228), RGB(104, 106, 118), RGB(204, 196, 156), RGB(232, 214, 116), RGB(174, 154, 214), RGB(26, 26, 32),   RGB(52, 52, 62),  RGB(218, 182, 92)  }
+    { L"Classic Caramel", RGB(243, 224, 190), RGB(162, 110, 75),  RGB(232, 206, 134), RGB(246, 222, 108), RGB(210, 166, 78),  RGB(54, 34, 22),   RGB(86, 54, 34),  RGB(212, 175, 96)  },
+    { L"Emerald Club",    RGB(238, 238, 210), RGB(112, 146, 82),  RGB(214, 224, 146), RGB(246, 246, 105), RGB(186, 202, 68),  RGB(34, 52, 36),   RGB(56, 84, 54),  RGB(198, 182, 116) },
+    { L"Midnight Blue",   RGB(222, 229, 236), RGB(92, 122, 156),  RGB(164, 198, 226), RGB(116, 182, 240), RGB(76, 152, 224),  RGB(24, 34, 50),   RGB(44, 62, 88),  RGB(148, 184, 220) },
+    { L"Obsidian Gold",   RGB(236, 234, 228), RGB(104, 106, 118), RGB(204, 196, 156), RGB(232, 214, 116), RGB(174, 154, 214), RGB(26, 26, 32),   RGB(52, 52, 62),  RGB(218, 182, 92)  }
 }};
 
 struct PieceGlide {
@@ -488,28 +488,29 @@ inline void draw3DBoardFrame(Gdiplus::Graphics& g, float boardX, float boardY, f
     g.DrawRectangle(&trimPen, boardX - 2.0f, boardY - 2.0f, boardSize + 4.0f, boardSize + 4.0f);
 }
 
-// 3D-sculpted Staunton chess piece with radial specular glow, pedestal ring, & directional cast shadow
+// Bold, chunky, glossy vector chess piece renderer matching the reference board artwork
 inline void drawNeoPiece(Gdiplus::Graphics& g, Gdiplus::RectF rect, char p, float lift = 0.0f) {
     bool white = isWhitePiece(p);
     char kind = static_cast<char>(std::tolower(static_cast<unsigned char>(p)));
 
-    // 3D lighting palette (ivory pearl vs sculpted obsidian)
-    Gdiplus::Color topFill    = white ? Gdiplus::Color(255, 255, 253, 245) : Gdiplus::Color(255, 110, 116, 128);
-    Gdiplus::Color midFill    = white ? Gdiplus::Color(255, 236, 230, 212) : Gdiplus::Color(255, 58, 62, 72);
-    Gdiplus::Color bottomFill = white ? Gdiplus::Color(255, 186, 176, 152) : Gdiplus::Color(255, 24, 26, 32);
-    Gdiplus::Color strokeCol  = white ? Gdiplus::Color(255, 58, 52, 46)    : Gdiplus::Color(255, 14, 16, 20);
-    Gdiplus::Color specHi     = white ? Gdiplus::Color(235, 255, 255, 255) : Gdiplus::Color(155, 224, 232, 248);
+    // Reference palette: warm glossy ivory vs deep slate-charcoal with bold dark outline
+    Gdiplus::Color topFill    = white ? Gdiplus::Color(255, 248, 246, 238) : Gdiplus::Color(255, 68, 74, 86);
+    Gdiplus::Color midFill    = white ? Gdiplus::Color(255, 235, 231, 218) : Gdiplus::Color(255, 44, 48, 56);
+    Gdiplus::Color bottomFill = white ? Gdiplus::Color(255, 206, 200, 184) : Gdiplus::Color(255, 26, 29, 36);
+    Gdiplus::Color strokeCol  = white ? Gdiplus::Color(255, 38, 36, 36)    : Gdiplus::Color(255, 16, 18, 22);
+    Gdiplus::Color specHi     = white ? Gdiplus::Color(225, 255, 255, 255) : Gdiplus::Color(150, 158, 168, 186);
 
     Gdiplus::LinearGradientBrush bodyGrad(
-        Gdiplus::PointF(-38.0f, -46.0f), Gdiplus::PointF(38.0f, 40.0f), topFill, bottomFill);
+        Gdiplus::PointF(-36.0f, -44.0f), Gdiplus::PointF(34.0f, 38.0f), topFill, bottomFill);
     Gdiplus::Color blendCols[3] = { topFill, midFill, bottomFill };
-    Gdiplus::REAL blendPos[3]   = { 0.0f, 0.52f, 1.0f };
+    Gdiplus::REAL blendPos[3]   = { 0.0f, 0.55f, 1.0f };
     bodyGrad.SetInterpolationColors(blendCols, blendPos, 3);
 
-    Gdiplus::Pen pen(strokeCol, std::max(2.3f, rect.Width * 0.048f));
+    // Signature chunky dark outline (~7.5 units in 100x100 piece space)
+    Gdiplus::Pen pen(strokeCol, 7.6f);
     pen.SetLineJoin(Gdiplus::LineJoinRound);
     pen.SetLineCap(Gdiplus::LineCapRound, Gdiplus::LineCapRound, Gdiplus::DashCapRound);
-    Gdiplus::Pen hiPen(specHi, 2.2f);
+    Gdiplus::Pen hiPen(specHi, 3.0f);
     hiPen.SetLineCap(Gdiplus::LineCapRound, Gdiplus::LineCapRound, Gdiplus::DashCapRound);
 
     Gdiplus::GraphicsState st = g.Save();
@@ -519,114 +520,118 @@ inline void drawNeoPiece(Gdiplus::Graphics& g, Gdiplus::RectF rect, char p, floa
     Gdiplus::REAL s = rect.Width / 100.0f;
     g.ScaleTransform(s, s);
 
-    // Directional angled 3D ground shadow (casts bottom-right)
-    BYTE shAlpha = static_cast<BYTE>(std::clamp(78.0f - lift * 26.0f, 24.0f, 82.0f));
-    float shDx = 5.0f + lift * 8.0f;
-    float shDy = 30.0f + lift * 8.0f;
-    float shEx = lift * 7.0f;
+    // Soft grounded shadow beneath base
+    BYTE shAlpha = static_cast<BYTE>(std::clamp(68.0f - lift * 22.0f, 22.0f, 72.0f));
+    float shDx = 3.5f + lift * 7.0f;
+    float shDy = 33.0f + lift * 7.0f;
     Gdiplus::SolidBrush shBr(Gdiplus::Color(shAlpha, 0, 0, 0));
-    g.FillEllipse(&shBr, -31.0f + shDx - shEx, shDy, 64.0f + shEx * 2.0f, 13.0f + lift * 4.0f);
+    g.FillEllipse(&shBr, -34.0f + shDx, shDy, 68.0f, 11.0f + lift * 3.0f);
 
     g.TranslateTransform(0.0f, liftY / std::max(0.01f, s));
     g.ScaleTransform(scaleBoost, scaleBoost);
 
-    // Sculpted 3D pedestal base rim
-    Gdiplus::SolidBrush baseRim(white ? Gdiplus::Color(255, 168, 156, 132) : Gdiplus::Color(255, 18, 20, 26));
-    g.FillEllipse(&baseRim, -30.0f, 29.0f, 60.0f, 11.0f);
-    g.DrawEllipse(&pen, -30.0f, 29.0f, 60.0f, 11.0f);
-
     if (kind == 'p') {
+        // Plump Pawn: rounded head + subtle neck collar + wide curved skirt
         Gdiplus::GraphicsPath path;
-        path.AddBezier(-27.0f, 33.0f, -30.0f, 18.0f, -18.0f, 4.0f, -12.0f, -3.0f);
-        path.AddBezier(-20.0f, -10.0f, -20.0f, -26.0f, -10.0f, -34.0f, 0.0f, -34.0f);
-        path.AddBezier(10.0f, -34.0f, 20.0f, -26.0f, 20.0f, -10.0f, 12.0f, -3.0f);
-        path.AddBezier(18.0f, 4.0f, 30.0f, 18.0f, 27.0f, 33.0f, 27.0f, 33.0f);
-        path.AddBezier(14.0f, 37.0f, -14.0f, 37.0f, -27.0f, 33.0f, -27.0f, 33.0f);
+        path.AddBezier(-31.0f, 34.0f, -31.0f, 18.0f, -22.0f, 5.0f, -14.0f, -2.0f);
+        path.AddBezier(-22.0f, -9.0f, -23.0f, -28.0f, -10.0f, -36.0f, 1.0f, -36.0f);
+        path.AddBezier(13.0f, -36.0f, 24.0f, -26.0f, 22.0f, -9.0f, 14.0f, -2.0f);
+        path.AddBezier(22.0f, 5.0f, 31.0f, 18.0f, 31.0f, 34.0f, 31.0f, 34.0f);
+        path.AddBezier(16.0f, 39.0f, -16.0f, 39.0f, -31.0f, 34.0f, -31.0f, 34.0f);
         path.CloseFigure();
         g.FillPath(&bodyGrad, &path); g.DrawPath(&pen, &path);
-        g.DrawArc(&hiPen, -12.0f, -28.0f, 17.0f, 17.0f, 180.0f, 88.0f);
-        g.DrawLine(&hiPen, -11.0f, -2.0f, 11.0f, -2.0f);
+        // Subtle collar line & glossy top-left dot
+        Gdiplus::Pen collarPen(white ? Gdiplus::Color(150, 170, 164, 150) : Gdiplus::Color(160, 140, 150, 168), 2.4f);
+        g.DrawLine(&collarPen, -12.0f, -2.0f, 12.0f, -2.0f);
+        g.DrawArc(&hiPen, -13.0f, -29.0f, 14.0f, 14.0f, 195.0f, 75.0f);
     } else if (kind == 'r') {
+        // Chunky 3-battlement castle Rook
         Gdiplus::GraphicsPath path;
-        path.AddLine(-27.0f, 33.0f, -25.0f, 22.0f);
-        path.AddBezier(-23.0f, 10.0f, -19.0f, -4.0f, -19.0f, -10.0f, -26.0f, -14.0f);
-        path.AddLine(-26.0f, -31.0f, -14.0f, -31.0f);
-        path.AddLine(-14.0f, -21.0f, -7.0f, -21.0f);
-        path.AddLine(-7.0f, -31.0f, 7.0f, -31.0f);
-        path.AddLine(7.0f, -21.0f, 14.0f, -21.0f);
-        path.AddLine(14.0f, -31.0f, 26.0f, -31.0f);
-        path.AddLine(26.0f, -14.0f, 26.0f, -14.0f);
-        path.AddBezier(19.0f, -10.0f, 19.0f, -4.0f, 23.0f, 10.0f, 25.0f, 22.0f);
-        path.AddLine(27.0f, 33.0f, 27.0f, 33.0f);
-        path.AddBezier(14.0f, 37.0f, -14.0f, 37.0f, -27.0f, 33.0f, -27.0f, 33.0f);
+        path.AddLine(-31.0f, 34.0f, -27.0f, 23.0f);
+        path.AddLine(-27.0f, 23.0f, -23.0f, -12.0f);
+        path.AddLine(-23.0f, -12.0f, -29.0f, -16.0f);
+        path.AddLine(-29.0f, -34.0f, -15.0f, -34.0f);
+        path.AddLine(-15.0f, -24.0f, -7.0f, -24.0f);
+        path.AddLine(-7.0f, -34.0f, 7.0f, -34.0f);
+        path.AddLine(7.0f, -24.0f, 15.0f, -24.0f);
+        path.AddLine(15.0f, -34.0f, 29.0f, -34.0f);
+        path.AddLine(29.0f, -16.0f, 23.0f, -12.0f);
+        path.AddLine(23.0f, -12.0f, 27.0f, 23.0f);
+        path.AddLine(27.0f, 23.0f, 31.0f, 34.0f);
+        path.AddBezier(16.0f, 39.0f, -16.0f, 39.0f, -31.0f, 34.0f, -31.0f, 34.0f);
         path.CloseFigure();
         g.FillPath(&bodyGrad, &path); g.DrawPath(&pen, &path);
-        g.DrawLine(&hiPen, -15.0f, -9.0f, -17.0f, 22.0f);
-        g.DrawLine(&hiPen, -18.0f, -13.0f, 18.0f, -13.0f);
+        Gdiplus::Pen rimPen(white ? Gdiplus::Color(145, 168, 160, 144) : Gdiplus::Color(145, 130, 140, 158), 2.4f);
+        g.DrawLine(&rimPen, -20.0f, -13.0f, 20.0f, -13.0f);
+        g.DrawLine(&hiPen, -16.0f, -6.0f, -18.0f, 22.0f);
     } else if (kind == 'n') {
+        // Bold left-facing Knight with pointed ear, crisp eye dot, sweeping mane
         Gdiplus::GraphicsPath path;
-        path.AddBezier(-27.0f, 33.0f, -27.0f, 18.0f, -18.0f, 6.0f, -12.0f, 0.0f);
-        path.AddBezier(-18.0f, 2.0f, -24.0f, 6.0f, -30.0f, 4.0f, -32.0f, -3.0f);
-        path.AddBezier(-34.0f, -11.0f, -26.0f, -22.0f, -14.0f, -28.0f, -6.0f, -31.0f);
-        path.AddLine(-6.0f, -39.0f, 4.0f, -31.0f);
-        path.AddBezier(18.0f, -29.0f, 30.0f, -14.0f, 30.0f, 10.0f, 27.0f, 33.0f);
-        path.AddBezier(14.0f, 37.0f, -14.0f, 37.0f, -27.0f, 33.0f, -27.0f, 33.0f);
+        path.AddBezier(-29.0f, 34.0f, -27.0f, 18.0f, -18.0f, 6.0f, -11.0f, 0.0f);
+        path.AddBezier(-18.0f, 3.0f, -26.0f, 6.0f, -33.0f, 2.0f, -35.0f, -6.0f);
+        path.AddBezier(-37.0f, -15.0f, -28.0f, -26.0f, -14.0f, -31.0f, -7.0f, -33.0f);
+        path.AddLine(-7.0f, -41.0f, 5.0f, -33.0f);
+        path.AddBezier(22.0f, -30.0f, 33.0f, -14.0f, 32.0f, 12.0f, 30.0f, 34.0f);
+        path.AddBezier(15.0f, 39.0f, -15.0f, 39.0f, -29.0f, 34.0f, -29.0f, 34.0f);
         path.CloseFigure();
         g.FillPath(&bodyGrad, &path); g.DrawPath(&pen, &path);
-        Gdiplus::SolidBrush eyeBr(strokeCol);
-        g.FillEllipse(&eyeBr, -15.5f, -19.5f, 6.0f, 6.0f);
-        g.DrawArc(&hiPen, -23.0f, -23.0f, 27.0f, 25.0f, 195.0f, 82.0f);
+        Gdiplus::SolidBrush eyeBr(white ? strokeCol : Gdiplus::Color(220, 175, 185, 202));
+        g.FillEllipse(&eyeBr, -19.0f, -21.0f, 6.5f, 6.5f);
+        g.DrawArc(&hiPen, -24.0f, -24.0f, 26.0f, 22.0f, 200.0f, 75.0f);
     } else if (kind == 'b') {
+        // Notched-mitre Bishop with round finial ball on top
         Gdiplus::GraphicsPath path;
-        path.AddBezier(-26.0f, 33.0f, -30.0f, 16.0f, -28.0f, -8.0f, -12.0f, -24.0f);
-        path.AddBezier(-5.0f, -31.0f, 0.0f, -37.0f, 0.0f, -37.0f, 8.0f, -28.0f);
-        path.AddBezier(2.0f, -16.0f, -4.0f, -6.0f, -1.0f, 4.0f, 6.0f, 6.0f);
-        path.AddBezier(14.0f, 8.0f, 18.0f, 0.0f, 18.0f, -12.0f, 16.0f, -20.0f);
-        path.AddBezier(26.0f, -4.0f, 30.0f, 16.0f, 26.0f, 33.0f, 26.0f, 33.0f);
-        path.AddBezier(14.0f, 37.0f, -14.0f, 37.0f, -26.0f, 33.0f, -26.0f, 33.0f);
+        path.AddBezier(-29.0f, 34.0f, -33.0f, 14.0f, -29.0f, -10.0f, -12.0f, -28.0f);
+        path.AddBezier(-5.0f, -34.0f, 2.0f, -37.0f, 8.0f, -31.0f, 6.0f, -24.0f);
+        path.AddBezier(0.0f, -13.0f, -6.0f, -3.0f, 0.0f, 7.0f, 8.0f, 7.0f);
+        path.AddBezier(16.0f, 7.0f, 20.0f, -3.0f, 18.0f, -14.0f, 18.0f, -19.0f);
+        path.AddBezier(29.0f, -4.0f, 32.0f, 16.0f, 29.0f, 34.0f, 29.0f, 34.0f);
+        path.AddBezier(15.0f, 39.0f, -15.0f, 39.0f, -29.0f, 34.0f, -29.0f, 34.0f);
         path.CloseFigure();
         g.FillPath(&bodyGrad, &path); g.DrawPath(&pen, &path);
-        g.FillEllipse(&bodyGrad, -5.0f, -43.0f, 10.0f, 10.0f);
-        g.DrawEllipse(&pen, -5.0f, -43.0f, 10.0f, 10.0f);
-        g.DrawArc(&hiPen, -19.0f, -18.0f, 22.0f, 34.0f, 165.0f, 75.0f);
+        g.FillEllipse(&bodyGrad, -6.0f, -45.0f, 13.0f, 13.0f);
+        g.DrawEllipse(&pen, -6.0f, -45.0f, 13.0f, 13.0f);
+        g.DrawArc(&hiPen, -20.0f, -20.0f, 20.0f, 34.0f, 165.0f, 75.0f);
     } else if (kind == 'q') {
+        // 3-pointed Queen crown with 3 bold pearls
         Gdiplus::GraphicsPath path;
-        path.AddBezier(-26.0f, 33.0f, -32.0f, 16.0f, -34.0f, 0.0f, -34.0f, -14.0f);
-        path.AddLine(-34.0f, -14.0f, -16.0f, 2.0f);
-        path.AddLine(-16.0f, 2.0f, 0.0f, -24.0f);
-        path.AddLine(0.0f, -24.0f, 16.0f, 2.0f);
-        path.AddLine(16.0f, 2.0f, 34.0f, -14.0f);
-        path.AddBezier(34.0f, 0.0f, 32.0f, 16.0f, 26.0f, 33.0f, 26.0f, 33.0f);
-        path.AddBezier(14.0f, 37.0f, -14.0f, 37.0f, -26.0f, 33.0f, -26.0f, 33.0f);
+        path.AddBezier(-28.0f, 34.0f, -33.0f, 14.0f, -35.0f, -2.0f, -36.0f, -16.0f);
+        path.AddLine(-36.0f, -16.0f, -16.0f, 4.0f);
+        path.AddLine(-16.0f, 4.0f, 0.0f, -24.0f);
+        path.AddLine(0.0f, -24.0f, 16.0f, 4.0f);
+        path.AddLine(16.0f, 4.0f, 36.0f, -16.0f);
+        path.AddBezier(35.0f, -2.0f, 33.0f, 14.0f, 28.0f, 34.0f, 28.0f, 34.0f);
+        path.AddBezier(15.0f, 39.0f, -15.0f, 39.0f, -28.0f, 34.0f, -28.0f, 34.0f);
         path.CloseFigure();
         g.FillPath(&bodyGrad, &path); g.DrawPath(&pen, &path);
-        const Gdiplus::REAL bx[3] = {-34.0f, 0.0f, 34.0f};
-        const Gdiplus::REAL by[3] = {-18.0f, -29.0f, -18.0f};
+        const Gdiplus::REAL bx[3] = {-36.0f, 0.0f, 36.0f};
+        const Gdiplus::REAL by[3] = {-20.0f, -30.0f, -20.0f};
         for (int i = 0; i < 3; ++i) {
-            g.FillEllipse(&bodyGrad, bx[i] - 6.5f, by[i] - 6.5f, 13.0f, 13.0f);
-            g.DrawEllipse(&pen, bx[i] - 6.5f, by[i] - 6.5f, 13.0f, 13.0f);
+            g.FillEllipse(&bodyGrad, bx[i] - 7.0f, by[i] - 7.0f, 14.0f, 14.0f);
+            g.DrawEllipse(&pen, bx[i] - 7.0f, by[i] - 7.0f, 14.0f, 14.0f);
         }
-        g.DrawArc(&hiPen, -22.0f, 6.0f, 20.0f, 22.0f, 175.0f, 75.0f);
+        g.DrawArc(&hiPen, -22.0f, 6.0f, 18.0f, 22.0f, 175.0f, 75.0f);
     } else if (kind == 'k') {
+        // Bold cross-topped 2-lobe regal King
         Gdiplus::GraphicsPath cross;
         Gdiplus::PointF cpts[] = {
-            Gdiplus::PointF(-5.5f, -22.0f), Gdiplus::PointF(-5.5f, -31.0f), Gdiplus::PointF(-14.0f, -31.0f),
-            Gdiplus::PointF(-14.0f, -39.0f), Gdiplus::PointF(-5.5f, -39.0f), Gdiplus::PointF(-5.5f, -46.0f),
-            Gdiplus::PointF(5.5f, -46.0f), Gdiplus::PointF(5.5f, -39.0f), Gdiplus::PointF(14.0f, -39.0f),
-            Gdiplus::PointF(14.0f, -31.0f), Gdiplus::PointF(5.5f, -31.0f), Gdiplus::PointF(5.5f, -22.0f)
+            Gdiplus::PointF(-6.0f, -20.0f), Gdiplus::PointF(-6.0f, -30.0f), Gdiplus::PointF(-15.0f, -30.0f),
+            Gdiplus::PointF(-15.0f, -40.0f), Gdiplus::PointF(-6.0f, -40.0f), Gdiplus::PointF(-6.0f, -47.0f),
+            Gdiplus::PointF(6.0f, -47.0f), Gdiplus::PointF(6.0f, -40.0f), Gdiplus::PointF(15.0f, -40.0f),
+            Gdiplus::PointF(15.0f, -30.0f), Gdiplus::PointF(6.0f, -30.0f), Gdiplus::PointF(6.0f, -20.0f)
         };
         cross.AddPolygon(cpts, 12);
         g.FillPath(&bodyGrad, &cross); g.DrawPath(&pen, &cross);
 
         Gdiplus::GraphicsPath path;
-        path.AddBezier(-26.0f, 33.0f, -34.0f, 16.0f, -40.0f, 0.0f, -36.0f, -14.0f);
-        path.AddBezier(-32.0f, -24.0f, -12.0f, -24.0f, 0.0f, -10.0f, 0.0f, -10.0f);
-        path.AddBezier(0.0f, -10.0f, 12.0f, -24.0f, 32.0f, -24.0f, 36.0f, -14.0f);
-        path.AddBezier(40.0f, 0.0f, 34.0f, 16.0f, 26.0f, 33.0f, 26.0f, 33.0f);
-        path.AddBezier(14.0f, 37.0f, -14.0f, 37.0f, -26.0f, 33.0f, -26.0f, 33.0f);
+        path.AddBezier(-28.0f, 34.0f, -36.0f, 16.0f, -42.0f, 0.0f, -37.0f, -15.0f);
+        path.AddBezier(-32.0f, -25.0f, -12.0f, -25.0f, 0.0f, -11.0f, 0.0f, -11.0f);
+        path.AddBezier(0.0f, -11.0f, 12.0f, -25.0f, 32.0f, -25.0f, 37.0f, -15.0f);
+        path.AddBezier(42.0f, 0.0f, 36.0f, 16.0f, 28.0f, 34.0f, 28.0f, 34.0f);
+        path.AddBezier(15.0f, 39.0f, -15.0f, 39.0f, -28.0f, 34.0f, -28.0f, 34.0f);
         path.CloseFigure();
         g.FillPath(&bodyGrad, &path); g.DrawPath(&pen, &path);
-        g.DrawArc(&hiPen, -28.0f, -14.0f, 22.0f, 28.0f, 165.0f, 80.0f);
+        g.DrawArc(&hiPen, -29.0f, -15.0f, 20.0f, 26.0f, 165.0f, 80.0f);
     }
     g.Restore(st);
 }
