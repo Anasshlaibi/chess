@@ -106,7 +106,7 @@ const std::vector<OpeningEntry>& openingBook() {
 
 void PlayerStats::record(const EvaluationResult& res) {
     int idx = static_cast<int>(res.grade);
-    if (idx >= 0 && idx < 9) counts[idx]++;
+    if (idx >= 0 && idx < kGradeCount) counts[idx]++;
     moveLog.push_back(res);
     totalCpLoss += std::max(0, res.cpLoss);
     accuracySum += res.moveAccuracy;
@@ -117,7 +117,7 @@ void PlayerStats::undoLast() {
     EvaluationResult last = moveLog.back();
     moveLog.pop_back();
     int idx = static_cast<int>(last.grade);
-    if (idx >= 0 && idx < 9 && counts[idx] > 0) counts[idx]--;
+    if (idx >= 0 && idx < kGradeCount && counts[idx] > 0) counts[idx]--;
     totalCpLoss = std::max(0LL, totalCpLoss - std::max(0, last.cpLoss));
     accuracySum = std::max(0.0, accuracySum - last.moveAccuracy);
 }
@@ -148,6 +148,11 @@ double CoachAnalyzer::cpToWinPercent(int cpMoverPov) {
     return std::clamp(50.0 + 50.0 * (2.0 / (1.0 + std::exp(-0.00368208 * cl)) - 1.0), 0.0, 100.0);
 }
 
+double CoachAnalyzer::scoreToExpectedPoints(int cpMoverPov, bool isMate, int mateInMoverPov) {
+    if (isMate) return (mateInMoverPov > 0) ? 1.0 : 0.0;
+    return cpToWinPercent(cpMoverPov) / 100.0;
+}
+
 double CoachAnalyzer::winLossToAccuracy(double winLossPct) {
     return std::clamp(103.1668 * std::exp(-0.04354 * std::max(0.0, winLossPct)) - 3.1669, 0.0, 100.0);
 }
@@ -168,7 +173,11 @@ EvaluationResult CoachAnalyzer::evaluateMove(
     bool beforeIsMate,
     int beforeMateInMoverPov,
     bool afterIsMate,
-    int afterMateInMoverPov
+    int afterMateInMoverPov,
+    bool hasSecondBest,
+    int secondBestCpMoverPov,
+    bool secondBestIsMate,
+    int secondBestMateInMoverPov
 ) const {
     EvaluationResult res;
     res.evalBeforeCp = evalBeforeCpMoverPov;
@@ -178,67 +187,104 @@ EvaluationResult CoachAnalyzer::evaluateMove(
     int cpLoss = std::max(0, evalBeforeCpMoverPov - evalAfterCpMoverPov);
     res.cpLoss = cpLoss;
 
-    double wBefore = beforeIsMate ? (beforeMateInMoverPov > 0 ? 100.0 : 0.0) : cpToWinPercent(evalBeforeCpMoverPov);
-    double wAfter  = afterIsMate  ? (afterMateInMoverPov  > 0 ? 100.0 : 0.0) : cpToWinPercent(evalAfterCpMoverPov);
-    double wl = std::max(0.0, wBefore - wAfter);
-    res.winLossPct = wl;
-    res.moveAccuracy = (legalMoveCount <= 1) ? 100.0 : winLossToAccuracy(wl);
+    double epBefore = scoreToExpectedPoints(evalBeforeCpMoverPov, beforeIsMate, beforeMateInMoverPov);
+    double epAfter  = scoreToExpectedPoints(evalAfterCpMoverPov,  afterIsMate,  afterMateInMoverPov);
+    double epLost   = std::max(0.0, epBefore - epAfter);
+
+    res.expectedPointsBefore = epBefore;
+    res.expectedPointsAfter  = epAfter;
+    res.expectedPointsLost   = epLost;
+    res.winLossPct           = epLost * 100.0;
+    res.moveAccuracy         = (legalMoveCount <= 1) ? 100.0 : winLossToAccuracy(res.winLossPct);
 
     bool isBest = (!engineBestMoveUci.empty() && playedMoveUci == engineBestMoveUci);
+    double epGapOverSecond = 0.0;
+    if (hasSecondBest) {
+        double epSecond = scoreToExpectedPoints(secondBestCpMoverPov, secondBestIsMate, secondBestMateInMoverPov);
+        epGapOverSecond = std::max(0.0, epBefore - epSecond);
+    }
 
-    // Mate-aware special cases
-    if (afterIsMate && afterMateInMoverPov > 0 && (!beforeIsMate || beforeMateInMoverPov <= 0)) {
-        res.grade = MoveGrade::Great;
-        res.message = "Forced checkmate found! Mate in " + std::to_string(afterMateInMoverPov) + ".";
+    // 1. Forced move (only 1 legal move)
+    if (legalMoveCount <= 1) {
+        res.grade = MoveGrade::Forced;
+        res.message = "Forced move - only legal option.";
+        return res;
+    }
+
+    // 2. Book move (known opening theory, unless delivering forced checkmate)
+    if (!afterIsMate && isBookMove(historyUci) && epLost <= 0.03) {
+        res.grade = MoveGrade::Book;
+        res.message = "Book move - known opening theory.";
         res.moveAccuracy = 100.0;
         return res;
     }
-    if (beforeIsMate && beforeMateInMoverPov > 0 && (!afterIsMate || afterMateInMoverPov <= 0)) {
-        if (evalAfterCpMoverPov < 300) {
-            res.grade = MoveGrade::Blunder;
-            res.message = "Missed a forced checkmate!";
-            return res;
-        }
-        res.grade = MoveGrade::Mistake;
-        res.message = "Missed forced mate, though still ahead.";
-        return res;
-    }
-    if (!beforeIsMate && afterIsMate && afterMateInMoverPov < 0) {
-        res.grade = MoveGrade::Blunder;
-        res.message = "Allows forced checkmate in " + std::to_string(std::abs(afterMateInMoverPov)) + "!";
+
+    // 3. Brilliant (!!): sound material sacrifice, top-level accuracy, NOT already completely winning
+    if (isSacrifice && (isBest || epLost <= 0.02) && epBefore < 0.85 && epAfter >= 0.45) {
+        res.grade = MoveGrade::Brilliant;
+        res.message = "Brilliant sacrifice! Sound tactical vision.";
+        res.moveAccuracy = 100.0;
         return res;
     }
 
-    if (legalMoveCount <= 1) {
-        res.grade = MoveGrade::Best;
-        res.message = "Forced move - only legal option.";
-    } else if (isBookMove(historyUci) && cpLoss <= 35) {
-        res.grade = MoveGrade::Book;
-        res.message = "Known opening theory.";
-    } else if (isSacrifice && cpLoss <= 30 && evalAfterCpMoverPov >= -150) {
-        res.grade = MoveGrade::Brilliant;
-        res.message = "Sound sacrifice! Strong tactical vision.";
-    } else if (isBest && (evalAfterCpMoverPov - evalBeforeCpMoverPov) >= 120) {
+    // 4. Great (!): found new forced mate OR only winning/saving move (MultiPV-2 gap >= 0.18 EP)
+    if (afterIsMate && afterMateInMoverPov > 0 && (!beforeIsMate || beforeMateInMoverPov <= 0)) {
         res.grade = MoveGrade::Great;
-        res.message = "Great move! Turns the evaluation sharply.";
-    } else if (isBest || cpLoss <= 15 || wl <= 1.5) {
+        res.message = "Great move! Forced checkmate in " + std::to_string(afterMateInMoverPov) + ".";
+        res.moveAccuracy = 100.0;
+        return res;
+    }
+    if ((isBest || epLost <= 0.015) && hasSecondBest && epGapOverSecond >= 0.18) {
+        res.grade = MoveGrade::Great;
+        res.message = "Great move! Only move that keeps your advantage (+" +
+                      std::to_string(static_cast<int>(std::round(epGapOverSecond * 100.0))) + "% over 2nd best).";
+        res.moveAccuracy = 100.0;
+        return res;
+    }
+
+    // 5. Allows forced checkmate -> Blunder
+    if (!beforeIsMate && afterIsMate && afterMateInMoverPov < 0) {
+        res.grade = MoveGrade::Blunder;
+        res.message = "Blunder! Allows forced checkmate in " + std::to_string(std::abs(afterMateInMoverPov)) + ".";
+        return res;
+    }
+
+    // 6. Miss (X): missed a forced mate or clear winning tactic while staying non-losing
+    if (beforeIsMate && beforeMateInMoverPov > 0 && (!afterIsMate || afterMateInMoverPov <= 0)) {
+        if (epAfter >= 0.45) {
+            res.grade = MoveGrade::Miss;
+            res.message = "Miss! You missed a forced checkmate.";
+        } else {
+            res.grade = MoveGrade::Blunder;
+            res.message = "Blunder! Missed forced checkmate and lost the advantage.";
+        }
+        return res;
+    }
+    if (epBefore >= 0.80 && epLost >= 0.15 && epAfter >= 0.45) {
+        res.grade = MoveGrade::Miss;
+        res.message = "Miss! You missed a winning continuation.";
+        return res;
+    }
+
+    // 7. Standard Chess.com Expected Points Lost (delta EP) tiers
+    if (isBest || epLost <= 0.005) {
         res.grade = MoveGrade::Best;
-        res.message = "Perfect move! Engine's top choice.";
-    } else if (cpLoss <= 45 && wl <= 4.5) {
+        res.message = "Best move! Top engine choice.";
+    } else if (epLost <= 0.02) {
         res.grade = MoveGrade::Excellent;
-        res.message = "Very good, accurate continuation.";
-    } else if (cpLoss <= 95 && wl <= 8.0) {
+        res.message = "Excellent move - nearly as strong as the best line.";
+    } else if (epLost <= 0.05) {
         res.grade = MoveGrade::Good;
         res.message = "Good, solid playable move.";
-    } else if (cpLoss <= 180 && wl <= 13.0) {
+    } else if (epLost <= 0.10) {
         res.grade = MoveGrade::Inaccuracy;
-        res.message = "Not that good - slightly imprecise.";
-    } else if (cpLoss <= 320 && wl <= 22.0) {
+        res.message = "Inaccuracy - slightly imprecise.";
+    } else if (epLost <= 0.20) {
         res.grade = MoveGrade::Mistake;
-        res.message = "Bad move - drops noticeable advantage.";
+        res.message = "Mistake - drops noticeable winning chances.";
     } else {
         res.grade = MoveGrade::Blunder;
-        res.message = "Big blunder - severe drop in evaluation!";
+        res.message = "Blunder - severe drop in winning chances!";
     }
     return res;
 }
@@ -266,13 +312,15 @@ std::string CoachAnalyzer::detectOpening(const std::vector<std::string>& h) cons
 std::string CoachAnalyzer::gradeToString(MoveGrade grade) {
     switch (grade) {
         case MoveGrade::Book:       return "Book";
+        case MoveGrade::Forced:     return "Forced";
         case MoveGrade::Brilliant:  return "Brilliant";
         case MoveGrade::Great:      return "Great";
-        case MoveGrade::Best:       return "Perfect";
-        case MoveGrade::Excellent:  return "Very Good";
+        case MoveGrade::Best:       return "Best";
+        case MoveGrade::Excellent:  return "Excellent";
         case MoveGrade::Good:       return "Good";
-        case MoveGrade::Inaccuracy: return "Not Good";
-        case MoveGrade::Mistake:    return "Bad";
+        case MoveGrade::Inaccuracy: return "Inaccuracy";
+        case MoveGrade::Mistake:    return "Mistake";
+        case MoveGrade::Miss:       return "Miss";
         case MoveGrade::Blunder:    return "Blunder";
     }
     return "Good";
@@ -281,6 +329,7 @@ std::string CoachAnalyzer::gradeToString(MoveGrade grade) {
 std::string CoachAnalyzer::gradeShortSymbol(MoveGrade grade) {
     switch (grade) {
         case MoveGrade::Book:       return "B";
+        case MoveGrade::Forced:     return "[]";
         case MoveGrade::Brilliant:  return "!!";
         case MoveGrade::Great:      return "!";
         case MoveGrade::Best:       return "*";
@@ -288,6 +337,7 @@ std::string CoachAnalyzer::gradeShortSymbol(MoveGrade grade) {
         case MoveGrade::Good:       return "ok";
         case MoveGrade::Inaccuracy: return "?!";
         case MoveGrade::Mistake:    return "?";
+        case MoveGrade::Miss:       return "X";
         case MoveGrade::Blunder:    return "??";
     }
     return "ok";
@@ -296,6 +346,7 @@ std::string CoachAnalyzer::gradeShortSymbol(MoveGrade grade) {
 std::string CoachAnalyzer::gradeBadge(MoveGrade grade) {
     switch (grade) {
         case MoveGrade::Book:       return "[ BOOK ]";
+        case MoveGrade::Forced:     return "[ [] ]";
         case MoveGrade::Brilliant:  return "[ !! ]";
         case MoveGrade::Great:      return "[ ! ]";
         case MoveGrade::Best:       return "[ * ]";
@@ -303,6 +354,7 @@ std::string CoachAnalyzer::gradeBadge(MoveGrade grade) {
         case MoveGrade::Good:       return "[ ok ]";
         case MoveGrade::Inaccuracy: return "[ ?! ]";
         case MoveGrade::Mistake:    return "[ ? ]";
+        case MoveGrade::Miss:       return "[ X ]";
         case MoveGrade::Blunder:    return "[ ?? ]";
     }
     return "[ ok ]";
@@ -316,8 +368,10 @@ std::string CoachAnalyzer::gradeColorAnsi(MoveGrade grade) {
         case MoveGrade::Excellent:  return "\033[38;5;77m";
         case MoveGrade::Good:       return "\033[38;5;113m";
         case MoveGrade::Book:       return "\033[38;5;173m";
+        case MoveGrade::Forced:     return "\033[38;5;146m";
         case MoveGrade::Inaccuracy: return "\033[38;5;220m";
         case MoveGrade::Mistake:    return "\033[38;5;208m";
+        case MoveGrade::Miss:       return "\033[38;5;203m";
         case MoveGrade::Blunder:    return "\033[38;5;196m";
     }
     return RESET;
@@ -331,7 +385,7 @@ void CoachAnalyzer::printStatsReport(const PlayerStats& whiteStats, const Player
               << "Black Accuracy: " << blackStats.accuracyPercent()
               << "% (" << blackStats.totalMoves() << " moves, avg loss: " << blackStats.averageCpLoss() << " cp)\n\n";
 
-    for (int i = 0; i < 9; ++i) {
+    for (int i = 0; i < PlayerStats::kGradeCount; ++i) {
         MoveGrade g = static_cast<MoveGrade>(i);
         std::cout << gradeColorAnsi(g) << BOLD
                   << std::setw(10) << gradeBadge(g) << " "

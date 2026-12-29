@@ -105,6 +105,10 @@ struct EngineJobResult {
     int beforeCp = 0;
     bool beforeIsMate = false;
     int beforeMateIn = 0;
+    bool hasSecondBest = false;
+    int secondBestCp = 0;
+    bool secondBestIsMate = false;
+    int secondBestMateIn = 0;
     int afterCp = 0;
     bool afterIsMate = false;
     int afterMateIn = 0;
@@ -287,6 +291,7 @@ COLORREF gradeColor(MoveGrade g, const std::string& label) {
     if (label == "Reviewing" || label == "Ready" || label == "Start") return Theme::BgHover;
     switch (g) {
         case MoveGrade::Book:       return Theme::AccentBook;
+        case MoveGrade::Forced:     return RGB(100, 116, 139);
         case MoveGrade::Brilliant:  return Theme::AccentTeal;
         case MoveGrade::Great:      return Theme::AccentBlue;
         case MoveGrade::Best:       return Theme::AccentGrn;
@@ -294,6 +299,7 @@ COLORREF gradeColor(MoveGrade g, const std::string& label) {
         case MoveGrade::Good:       return RGB(96, 150, 100);
         case MoveGrade::Inaccuracy: return Theme::AccentAmb;
         case MoveGrade::Mistake:    return Theme::AccentOrg;
+        case MoveGrade::Miss:       return RGB(244, 63, 94);
         case MoveGrade::Blunder:    return Theme::AccentRed;
     }
     return Theme::BgCard;
@@ -486,13 +492,17 @@ void workerLoop() {
         if (job.kind == JobKind::EvalMove) {
             if (sf.isConnected()) {
                 sf.setSkillLevel(20);
-                EngineReply pre = sf.analyze(job.prevHist, job.moverWhite, 85);
+                EngineReply pre = sf.analyze(job.prevHist, job.moverWhite, 110, 2);
                 if (job.gen != g_gameGen.load()) continue;
-                EngineReply post = sf.analyze(job.nextHist, !job.moverWhite, 85);
+                EngineReply post = sf.analyze(job.nextHist, !job.moverWhite, 90, 1);
                 res.engineOk = pre.valid || post.valid;
                 res.beforeCp = pre.scoreCpWhitePov;
                 res.beforeIsMate = pre.isMate;
                 res.beforeMateIn = pre.mateIn;
+                res.hasSecondBest = pre.hasSecondBest;
+                res.secondBestCp = pre.secondBestCpWhitePov;
+                res.secondBestIsMate = pre.secondBestIsMate;
+                res.secondBestMateIn = pre.secondBestMateIn;
                 res.afterCp = post.scoreCpWhitePov;
                 res.afterIsMate = post.isMate;
                 res.afterMateIn = post.mateIn;
@@ -501,13 +511,17 @@ void workerLoop() {
                 ChessEngine prevBoard, nextBoard;
                 prevBoard.loadFen(job.prevFen);
                 nextBoard.loadFen(job.nextFen);
-                SearchResult pre = builtinAi.analyze(prevBoard, 4, 110, false);
+                SearchResult pre = builtinAi.analyze(prevBoard, 4, 120, false, true);
                 if (job.gen != g_gameGen.load()) continue;
-                SearchResult post = builtinAi.analyze(nextBoard, 4, 110, false);
+                SearchResult post = builtinAi.analyze(nextBoard, 4, 110, false, false);
                 res.engineOk = pre.valid || post.valid;
                 res.beforeCp = pre.valid ? pre.scoreCpWhitePov : prevBoard.materialBalanceCp();
                 res.beforeIsMate = pre.isMate;
                 res.beforeMateIn = pre.mateIn;
+                res.hasSecondBest = pre.hasSecondBest;
+                res.secondBestCp = pre.secondBestCpWhitePov;
+                res.secondBestIsMate = pre.secondBestIsMate;
+                res.secondBestMateIn = pre.secondBestMateIn;
                 res.afterCp = post.valid ? post.scoreCpWhitePov : nextBoard.materialBalanceCp();
                 res.afterIsMate = post.isMate;
                 res.afterMateIn = post.mateIn;
@@ -2231,13 +2245,16 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     int evalAfterMover  = res.moverWhite ? res.afterCp  : -res.afterCp;
                     int mateBeforeMover = res.moverWhite ? res.beforeMateIn : -res.beforeMateIn;
                     int mateAfterMover  = res.moverWhite ? res.afterMateIn  : -res.afterMateIn;
+                    int secondBestMover = res.moverWhite ? res.secondBestCp : -res.secondBestCp;
+                    int secondMateMover = res.moverWhite ? res.secondBestMateIn : -res.secondBestMateIn;
                     auto subHist = g_engine.historyUci();
                     if (res.moveIndex + 1 < subHist.size()) subHist.resize(res.moveIndex + 1);
 
                     EvaluationResult ev = g_coach.evaluateMove(
                         subHist, res.playedUci, res.bestMove,
                         evalBeforeMover, evalAfterMover, res.isSacrifice, res.legalCount,
-                        res.beforeIsMate, mateBeforeMover, res.afterIsMate, mateAfterMover);
+                        res.beforeIsMate, mateBeforeMover, res.afterIsMate, mateAfterMover,
+                        res.hasSecondBest, secondBestMover, res.secondBestIsMate, secondMateMover);
 
                     MoveAnnotation& note = g_notes[res.moveIndex];
                     note.analyzed = true;

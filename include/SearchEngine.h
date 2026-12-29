@@ -10,6 +10,10 @@ struct SearchResult {
     int scoreCpWhitePov = 0;
     bool isMate = false;
     int mateIn = 0; // Positive = White mates in N, Negative = Black mates in |N|
+    bool hasSecondBest = false;
+    int secondBestCpWhitePov = 0;
+    bool secondBestIsMate = false;
+    int secondBestMateIn = 0;
     int depthReached = 0;
     uint64_t nodesSearched = 0;
     bool valid = false;
@@ -30,7 +34,8 @@ public:
     [[nodiscard]] SearchResult analyze(const ChessEngine& engine,
                                        int maxDepth = 5,
                                        int timeLimitMs = 200,
-                                       bool computeReply = false);
+                                       bool computeReply = false,
+                                       bool computeSecondBest = false);
 
     // Calibrated bot move for difficulty levels 1..10
     [[nodiscard]] SearchResult findBotMove(const ChessEngine& engine, int level);

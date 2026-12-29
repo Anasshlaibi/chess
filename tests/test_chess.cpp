@@ -192,11 +192,36 @@ void testCoachAnalyzer() {
         "h5f7", "h5f7", 300, 10000, false, 30, false, 0, true, 1);
     EXPECT(foundMate.grade == MoveGrade::Great);
 
-    // Missed forced mate -> Blunder
+    // Missed forced mate while still equal/non-losing -> Miss (Chess.com Expected Points model)
     EvaluationResult missedMate = coach.evaluateMove(
         {"e2e4","e7e5","f1c4","b8c6","d1h5","g8f6","h5e2"},
         "h5e2", "h5f7", 10000, 50, false, 30, true, 1, false, 0);
-    EXPECT(missedMate.grade == MoveGrade::Blunder);
+    EXPECT(missedMate.grade == MoveGrade::Miss);
+
+    // Forced move (only 1 legal move) -> Forced
+    EvaluationResult forcedMove = coach.evaluateMove(
+        {"e2e4","e7e5"}, "e1e2", "e1e2", -200, -200, false, 1);
+    EXPECT(forcedMove.grade == MoveGrade::Forced);
+
+    // Great move (!): only winning move with MultiPV-2 gap >= 0.18 EP (+350 vs -50)
+    EvaluationResult greatOnly = coach.evaluateMove(
+        {"e2e4","e7e5","g1f3","b8c6","f1b5","a7a6","b5a4","g8f6","e1g1","f8e7","d2d4"},
+        "d2d4", "d2d4", 350, 350, false, 28,
+        false, 0, false, 0,
+        true, -50, false, 0);
+    EXPECT(greatOnly.grade == MoveGrade::Great);
+
+    // Brilliant (!!): sound sacrifice when NOT already completely winning (epBefore < 0.85)
+    EvaluationResult brilliantSac = coach.evaluateMove(
+        {"e2e4","e7e5","g1f3","b8c6","f1c4","f8c5","c2c3","g8f6","d2d4","e5d4","c4f7"},
+        "c4f7", "c4f7", 120, 120, true, 25);
+    EXPECT(brilliantSac.grade == MoveGrade::Brilliant);
+
+    // Sacrifice when ALREADY up +900 cp (epBefore >= 0.85) must NOT be Brilliant (Chess.com rule!)
+    EvaluationResult trivialSac = coach.evaluateMove(
+        {"e2e4","e7e5","g1f3","b8c6","f1c4","f8c5","c2c3","g8f6","d2d4","e5d4","c4f7"},
+        "c4f7", "c4f7", 900, 900, true, 25);
+    EXPECT(trivialSac.grade == MoveGrade::Best);
 }
 
 void testV2PredictionsThreatsAndPuzzles() {

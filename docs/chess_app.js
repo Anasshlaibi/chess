@@ -127,6 +127,21 @@
       this.history = [];
       this.posKeys = [this.posKey()];
     }
+    toFen() {
+      const rows = [];
+      for (let r = 0; r < 8; r++) {
+        let s = "", empty = 0;
+        for (let c = 0; c < 8; c++) {
+          if (!this.board[r][c]) empty++;
+          else { if (empty) { s += empty; empty = 0; } s += this.board[r][c]; }
+        }
+        if (empty) s += empty;
+        rows.push(s);
+      }
+      const cs = (this.castle.wk ? "K" : "") + (this.castle.wq ? "Q" : "") + (this.castle.bk ? "k" : "") + (this.castle.bq ? "q" : "") || "-";
+      const ep = this.ep ? this.sqName(this.ep[0], this.ep[1]) : "-";
+      return `${rows.join("/")} ${this.turn} ${cs} ${ep} ${this.halfmove} ${this.fullmove}`;
+    }
     posKey() {
       return this.board.map(r => r.map(x => x || ".").join("")).join("/") + " " + this.turn + " " +
         (this.castle.wk ? "K" : "") + (this.castle.wq ? "Q" : "") + (this.castle.bk ? "k" : "") + (this.castle.bq ? "q" : "") +
@@ -287,7 +302,29 @@
       if (lo === "k" && Math.abs(c2 - c1) === 2) san = c2 === 6 ? "O-O" : "O-O-O";
       else {
         if (lo === "p") { if (cap) san += String.fromCharCode(97 + c1) + "x"; }
-        else { san += lo.toUpperCase(); if (cap) san += "x"; }
+        else {
+          san += lo.toUpperCase();
+          // Piece disambiguation (Nbd2, R1e2, etc.)
+          let other = false, sameFile = false, sameRank = false;
+          const targetSq = uci.slice(2, 4);
+          for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+            if (r === r1 && c === c1) continue;
+            if (this.board[r][c] === p) {
+              const ms = this.legalMovesFrom(r, c);
+              if (ms.some(m => m.slice(2, 4) === targetSq)) {
+                other = true;
+                if (c === c1) sameFile = true;
+                if (r === r1) sameRank = true;
+              }
+            }
+          }
+          if (other) {
+            if (!sameFile) san += String.fromCharCode(97 + c1);
+            else if (!sameRank) san += String(8 - r1);
+            else san += String.fromCharCode(97 + c1) + String(8 - r1);
+          }
+          if (cap) san += "x";
+        }
         san += uci.slice(2, 4);
         if (uci.length === 5) san += "=" + uci[4].toUpperCase();
       }
@@ -447,6 +484,7 @@
 
   // --- App State ---
   const engine = new ChessEngine();
+  const viewEngine = new ChessEngine();
   const sound = new SoundFx();
   const canvas = document.getElementById("chessCanvas");
   const ctx = canvas.getContext("2d");
@@ -461,6 +499,66 @@
   let activeThreats = [], evalHistory = [0], notes = [], badgeAnim = null;
   let anim = null, particles = [], fireworks = [], promoPending = null;
   let clocks = { w: 0, b: 0, inc: 0, running: false, last: 0 };
+  let reviewPly = -1; // -1 = live position
+  let gameGen = 1;
+
+  // --- Background Stockfish MultiPV-2 Worker ---
+  let sfWorker = null, sfAvailable = false, sfJobId = 0;
+  const sfPending = new Map();
+  try {
+    sfWorker = new Worker("engine-worker.js");
+    sfWorker.onmessage = e => {
+      const m = e.data || {};
+      if (m.type === "ready") {
+        sfAvailable = m.engine === "Stockfish";
+        $("engineBadge").textContent = sfAvailable ? "Stockfish NNUE • MultiPV-2" : "Built-in Local AI";
+      } else if (m.type === "result" && sfPending.has(m.id)) {
+        const resolve = sfPending.get(m.id);
+        sfPending.delete(m.id);
+        resolve(m.result);
+      }
+    };
+  } catch (err) {
+    sfAvailable = false;
+  }
+
+  function analyzePositionAsync(fen, whiteToMove, depth = 11, multiPv = 2) {
+    if (sfAvailable && sfWorker) {
+      return new Promise(resolve => {
+        const id = ++sfJobId;
+        sfPending.set(id, resolve);
+        sfWorker.postMessage({ type: "analyze", id, fen, whiteToMove, depth, multiPv });
+      });
+    }
+    const tmp = new ChessEngine(); tmp.loadFen(fen);
+    const local = searchBest(tmp, 2, 0, true);
+    return Promise.resolve(local ? {
+      engine: "Local", valid: true, bestMove: local.move, predictedReply: local.reply,
+      cpWhite: local.cpWhite, isMate: false, mateIn: 0, depth: 2,
+      hasSecondBest: false, secondBestCpWhite: 0, secondBestIsMate: false, secondBestMateIn: 0
+    } : { valid: false });
+  }
+
+  function activeBoard() { return reviewPly >= 0 ? viewEngine : engine; }
+
+  function setReviewPly(ply) {
+    if (!notes.length || ply < 0 || ply >= notes.length - 1) {
+      reviewPly = -1;
+    } else {
+      reviewPly = ply;
+      viewEngine.loadFen(notes[ply].fenAfter);
+      const n = notes[ply];
+      if (n.grade) {
+        $("gradeBadge").textContent = n.grade;
+        $("gradeBadge").style.background = n.color || "#334155";
+        $("coachNote").textContent = n.msg || `${n.san} (${n.grade})`;
+      }
+      bestArrow = (n.bestMove && n.bestMove !== n.uci) ? n.bestMove : "";
+      badgeAnim = (n.sym && n.r2 != null) ? { r: n.r2, c: n.c2, sym: n.sym, color: n.color } : null;
+    }
+    selected = null; legalTargets.clear(); unsafeTargets.clear();
+    updateUI();
+  }
 
   const $ = id => document.getElementById(id);
 
@@ -481,18 +579,52 @@
     return "Starting Position";
   }
 
-  function gradeMove(cpBefore, cpAfter, isBest, isBook, isSacrifice) {
-    const loss = Math.max(0, cpBefore - cpAfter);
-    const acc = Math.max(0, Math.min(100, 103.16 * Math.exp(-0.0045 * loss) - 3.16));
-    if (isBook && loss <= 35) return { label: "Book", sym: "B", color: "#a88862", acc: 100, msg: "Known opening theory." };
-    if (isSacrifice && loss <= 30 && cpAfter >= -150) return { label: "Brilliant", sym: "!!", color: "#14b8a6", acc: 100, msg: "Brilliant sacrifice! Incredible vision." };
-    if (isBest && (cpAfter - cpBefore) >= 120) return { label: "Great", sym: "!", color: "#3b82f6", acc: 100, msg: "Great move! Huge momentum shift." };
-    if (isBest || loss <= 15) return { label: "Perfect", sym: "★", color: "#22c55e", acc, msg: "Perfect move! Top engine choice." };
-    if (loss <= 45) return { label: "Very Good", sym: "+", color: "#4ade80", acc, msg: "Very good, accurate continuation." };
-    if (loss <= 95) return { label: "Good", sym: "✓", color: "#609664", acc, msg: "Good, solid playable move." };
-    if (loss <= 180) return { label: "Not Good", sym: "?!", color: "#f59e0b", acc, msg: "Not that good — slightly imprecise." };
-    if (loss <= 320) return { label: "Bad", sym: "?", color: "#ea580c", acc, msg: "Bad move — drops noticeable advantage." };
-    return { label: "Blunder", sym: "??", color: "#dc2626", acc, msg: "Big blunder — severe drop in evaluation!" };
+  // Chess.com Expected Points Model (0.00 .. 1.00) + 11 Authentic Move Grades
+  function scoreToExpectedPoints(cpMover, isMate, mateInMover) {
+    if (isMate) return mateInMover > 0 ? 1.0 : 0.0;
+    const cl = Math.max(-1000, Math.min(1000, cpMover));
+    return Math.max(0, Math.min(1, 0.5 + 0.5 * (2 / (1 + Math.exp(-0.00368208 * cl)) - 1)));
+  }
+
+  function classifyMove(opts) {
+    const epBefore = scoreToExpectedPoints(opts.beforeCp, opts.beforeMate, opts.beforeMateIn);
+    const epAfter  = scoreToExpectedPoints(opts.afterCp,  opts.afterMate,  opts.afterMateIn);
+    const epLost   = Math.max(0, epBefore - epAfter);
+    const wlPct    = epLost * 100;
+    const acc      = opts.legalCount <= 1 ? 100 : Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * wlPct) - 3.1669));
+    const isBest   = !!opts.bestMove && opts.playedUci === opts.bestMove;
+    const epGap2   = opts.hasSecond ? Math.max(0, epBefore - scoreToExpectedPoints(opts.secondCp, opts.secondMate, opts.secondMateIn)) : 0;
+
+    if (opts.legalCount <= 1)
+      return { label: "Forced", sym: "□", color: "#64748b", acc: 100, msg: "Forced move — only legal option." };
+    if (!opts.afterMate && opts.isBook && epLost <= 0.03)
+      return { label: "Book", sym: "B", color: "#a88862", acc: 100, msg: "Book move — known opening theory." };
+    if (opts.isSacrifice && (isBest || epLost <= 0.02) && epBefore < 0.85 && epAfter >= 0.45)
+      return { label: "Brilliant", sym: "!!", color: "#14b8a6", acc: 100, msg: "Brilliant sacrifice! Sound tactical vision." };
+    if (opts.afterMate && opts.afterMateIn > 0 && (!opts.beforeMate || opts.beforeMateIn <= 0))
+      return { label: "Great", sym: "!", color: "#3b82f6", acc: 100, msg: `Great move! Forced checkmate in ${opts.afterMateIn}.` };
+    if ((isBest || epLost <= 0.015) && opts.hasSecond && epGap2 >= 0.18)
+      return { label: "Great", sym: "!", color: "#3b82f6", acc: 100, msg: `Great move! Only winning move (+${Math.round(epGap2 * 100)}% over 2nd best).` };
+    if (!opts.beforeMate && opts.afterMate && opts.afterMateIn < 0)
+      return { label: "Blunder", sym: "??", color: "#dc2626", acc, msg: `Blunder! Allows forced checkmate in ${Math.abs(opts.afterMateIn)}.` };
+    if (opts.beforeMate && opts.beforeMateIn > 0 && (!opts.afterMate || opts.afterMateIn <= 0)) {
+      return epAfter >= 0.45
+        ? { label: "Miss", sym: "✕", color: "#f43f5e", acc, msg: "Miss! You missed a forced checkmate." }
+        : { label: "Blunder", sym: "??", color: "#dc2626", acc, msg: "Blunder! Missed forced checkmate and lost the advantage." };
+    }
+    if (epBefore >= 0.80 && epLost >= 0.15 && epAfter >= 0.45)
+      return { label: "Miss", sym: "✕", color: "#f43f5e", acc, msg: "Miss! You missed a winning continuation." };
+    if (isBest || epLost <= 0.005)
+      return { label: "Best", sym: "★", color: "#22c55e", acc, msg: "Best move! Top Stockfish choice." };
+    if (epLost <= 0.02)
+      return { label: "Excellent", sym: "+", color: "#4ade80", acc, msg: "Excellent — nearly as strong as the best line." };
+    if (epLost <= 0.05)
+      return { label: "Good", sym: "✓", color: "#609664", acc, msg: "Good, solid playable move." };
+    if (epLost <= 0.10)
+      return { label: "Inaccuracy", sym: "?!", color: "#f59e0b", acc, msg: "Inaccuracy — slightly imprecise." };
+    if (epLost <= 0.20)
+      return { label: "Mistake", sym: "?", color: "#ea580c", acc, msg: "Mistake — drops noticeable winning chances." };
+    return { label: "Blunder", sym: "??", color: "#dc2626", acc, msg: "Blunder — severe drop in winning chances!" };
   }
 
   function updateUI() {
@@ -542,19 +674,35 @@
       $("botClock").classList.toggle("low-time", clocks[botCol] < 30000);
     }
 
-    // Move list (shows evaluation for BOTH White and Black moves!)
+    // Captured pieces & material advantage strip
+    const matDiff = activeBoard().materialWhitePov();
+    const capsBy = col => {
+      const targetOpp = col === "w" ? "b" : "w";
+      const s = engine.history.filter(m => m.captured && engine.colorOf(m.captured) === targetOpp)
+        .map(m => GLYPHS[m.captured]).join("");
+      const adv = col === "w" ? matDiff : -matDiff;
+      return s + (adv >= 100 ? ` +${Math.floor(adv / 100)}` : "");
+    };
+    $("topCaptured").textContent = puzzleMode ? "" : capsBy(topCol);
+    $("botCaptured").textContent = puzzleMode ? "" : capsBy(botCol);
+
+    // Move list (clickable ply scrubbing + evaluation for BOTH White and Black!)
     const ml = $("moveList");
     ml.innerHTML = "";
     for (let i = 0; i < notes.length; i += 2) {
       const row = document.createElement("div");
       row.className = "move-row";
       const wM = notes[i], bM = notes[i + 1];
-      const wBadge = wM.grade ? `<span style="color:${wM.color};font-weight:700;font-size:11px">[${wM.grade}]</span>` : "";
-      const bBadge = (bM && bM.grade) ? `<span style="color:${bM.color};font-weight:700;font-size:11px">[${bM.grade}]</span>` : "";
-      row.innerHTML = `<span>${i / 2 + 1}. <b>${wM.san}</b> ${wBadge} ${bM ? `<b>${bM.san}</b> ${bBadge}` : ""}</span>`;
+      const mkTok = (m, idx) => {
+        if (!m) return "";
+        const activeCls = reviewPly === idx ? " active-ply" : "";
+        const badge = m.grade ? `<span style="color:${m.color};font-weight:700;font-size:11px">[${m.grade}]</span>` : "";
+        return `<span class="move-tok${activeCls}" data-ply="${idx}"><b>${m.san}</b> ${badge}</span>`;
+      };
+      row.innerHTML = `<span>${i / 2 + 1}. ${mkTok(wM, i)} ${mkTok(bM, i + 1)}</span>`;
       ml.appendChild(row);
     }
-    ml.scrollTop = ml.scrollHeight;
+    if (reviewPly < 0) ml.scrollTop = ml.scrollHeight;
     drawEvalGraph();
   }
 
@@ -723,9 +871,10 @@
   function render(now) {
     const sq = canvas.width / 8;
     const th = THEMES[themeIdx];
-    const last = engine.history[engine.history.length - 1];
-    const inChk = engine.inCheck(engine.turn);
-    const [kr, kc] = engine.findKing(engine.turn);
+    const brd = activeBoard();
+    const last = reviewPly >= 0 ? engine.history[reviewPly] : engine.history[engine.history.length - 1];
+    const inChk = brd.inCheck(brd.turn);
+    const [kr, kc] = brd.findKing(brd.turn);
     const pm = premoveUci ? [...engine.parseSq(premoveUci.slice(0, 2)), ...engine.parseSq(premoveUci.slice(2, 4))] : null;
 
     for (let vr = 0; vr < 8; vr++) for (let vc = 0; vc < 8; vc++) {
@@ -772,8 +921,8 @@
     // Static pieces & legal/danger dots
     for (let vr = 0; vr < 8; vr++) for (let vc = 0; vc < 8; vc++) {
       const br = flipped ? 7 - vr : vr, bc = flipped ? 7 - vc : vc;
-      const p = engine.board[br][bc];
-      const skip = anim && br === anim.r2 && bc === anim.c2;
+      const p = brd.board[br][bc];
+      const skip = reviewPly < 0 && anim && br === anim.r2 && bc === anim.c2;
       if (p && !skip) drawPiece(p, vc * sq, vr * sq, sq, 0);
 
       const key = `${br},${bc}`;
@@ -893,9 +1042,12 @@
       }
     }
     const mover = engine.turn;
-    const preSearch = !puzzleMode ? searchBest(engine, 2, 0, false) : null;
+    const prevFen = engine.toFen();
+    const legalCount = engine.allLegalMoves().length;
     const rec = engine.makeMove(uci);
     if (!rec) return false;
+    const nextFen = engine.toFen();
+    reviewPly = -1;
 
     if (clocks.running && clocks.inc) clocks[mover] += clocks.inc;
     selected = null; legalTargets.clear(); unsafeTargets.clear();
@@ -915,7 +1067,7 @@
 
     if (puzzleMode) {
       puzzleSolved = true; puzzleStreak++;
-      notes.push({ san: rec.san, grade: "Solved!", color: "#22c55e", acc: 100 });
+      notes.push({ uci, san: rec.san, fenBefore: prevFen, fenAfter: nextFen, r2: rec.r2, c2: rec.c2, grade: "Solved!", sym: "!!", color: "#22c55e", acc: 100 });
       $("gradeBadge").textContent = "SOLVED!"; $("gradeBadge").style.background = "#14b8a6";
       $("coachNote").textContent = `Awesome find (${rec.san})! Click "Puzzles" for the next one!`;
       spawnFireworks(); sound.play("gameover");
@@ -923,27 +1075,56 @@
       updateUI(); return true;
     }
 
-    let noteObj = { san: rec.san, grade: "", color: "#94a3b8", acc: null };
-    if (preSearch) {
+    const moveIdx = notes.length;
+    const isBook = engine.history.length <= 10 && detectOpening(engine.history) !== "Starting Position";
+    const isSac = !rec.captured && rec.piece.toLowerCase() !== "p" && rec.piece.toLowerCase() !== "k" &&
+                  engine.isSquareAttacked(rec.r2, rec.c2, engine.turn);
+    const noteObj = {
+      uci, san: rec.san, fenBefore: prevFen, fenAfter: nextFen, mover, legalCount, isBook, isSac,
+      r2: rec.r2, c2: rec.c2, grade: "...", sym: "", color: "#94a3b8", acc: null, bestMove: "", msg: "Analyzing with Stockfish..."
+    };
+    notes.push(noteObj);
+
+    // Async Stockfish MultiPV-2 evaluation (non-blocking!)
+    const curGen = gameGen;
+    (async () => {
+      const pre = await analyzePositionAsync(prevFen, mover === "w", 10, 2);
+      if (curGen !== gameGen || moveIdx >= notes.length) return;
+      const post = await analyzePositionAsync(nextFen, mover !== "w", 10, 1);
+      if (curGen !== gameGen || moveIdx >= notes.length) return;
+      if (!pre.valid && !post.valid) return;
+
       const sign = mover === "w" ? 1 : -1;
-      const isBook = engine.history.length <= 8 && detectOpening(engine.history) !== "Starting Position";
-      const isSac = !rec.captured && rec.piece.toLowerCase() !== "p" && rec.piece.toLowerCase() !== "k" &&
-                    engine.isSquareAttacked(rec.r2, rec.c2, engine.turn);
-      const g = gradeMove(sign * preSearch.cpWhite, sign * afterCp, preSearch.move === uci, isBook, isSac);
-      noteObj = { san: rec.san, grade: g.label, color: g.color, acc: g.acc };
-      if (!isBot) {
+      const g = classifyMove({
+        playedUci: uci, bestMove: pre.bestMove || "",
+        beforeCp: sign * (pre.cpWhite || 0), beforeMate: !!pre.isMate, beforeMateIn: sign * (pre.mateIn || 0),
+        afterCp: sign * (post.cpWhite || afterCp), afterMate: !!post.isMate, afterMateIn: sign * (post.mateIn || 0),
+        hasSecond: !!pre.hasSecondBest, secondCp: sign * (pre.secondBestCpWhite || 0),
+        secondMate: !!pre.secondBestIsMate, secondMateIn: sign * (pre.secondBestMateIn || 0),
+        isSacrifice: isSac, legalCount, isBook
+      });
+
+      const n = notes[moveIdx];
+      n.grade = g.label; n.sym = g.sym; n.color = g.color; n.acc = g.acc;
+      n.bestMove = pre.bestMove || "";
+      n.msg = (g.label === "Blunder" || g.label === "Mistake" || g.label === "Miss" || g.label === "Inaccuracy") && pre.bestMove && pre.bestMove !== uci
+        ? `${g.msg} Best was ${pre.bestMove} (green arrow).`
+        : `${g.msg} (${rec.san}) — Acc ${g.acc.toFixed(0)}%.`;
+
+      if (moveIdx + 1 < evalHistory.length && post.valid) evalHistory[moveIdx + 1] = post.cpWhite;
+
+      if (!isBot && reviewPly < 0 && moveIdx >= notes.length - 2) {
         $("gradeBadge").textContent = g.label; $("gradeBadge").style.background = g.color;
-        $("coachNote").textContent = (g.label === "Blunder" || g.label === "Bad" || g.label === "Not Good")
-          ? `${g.msg} Best was ${preSearch.move} (green arrow).`
-          : `${g.msg} (${rec.san}) — Accuracy ${g.acc.toFixed(0)}%.`;
-        bestArrow = preSearch.move !== uci ? preSearch.move : "";
+        $("coachNote").textContent = n.msg;
+        bestArrow = (pre.bestMove && pre.bestMove !== uci) ? pre.bestMove : "";
         badgeAnim = { r: rec.r2, c: rec.c2, sym: g.sym, color: g.color };
         if (g.label === "Blunder") { sound.play("blunder"); showToast("😱 Blunder! Check the green arrow.", "#dc2626"); }
-        else if (g.label === "Brilliant") { showToast("🔥 Brilliant Move! Incredible vision!", "#14b8a6"); }
-        else if (g.label === "Perfect") { showToast("★ Perfect Move!", "#22c55e"); }
+        else if (g.label === "Miss") { showToast("✕ Miss! You missed a winning chance.", "#f43f5e"); }
+        else if (g.label === "Brilliant") { showToast("🔥 Brilliant Sacrifice!!", "#14b8a6"); }
+        else if (g.label === "Great") { showToast("🎯 Great Move! Only winning move!", "#3b82f6"); }
       }
-    }
-    notes.push(noteObj);
+      updateUI();
+    })();
 
     const st = engine.gameStatus();
     if (st) {
@@ -988,6 +1169,9 @@
   }
 
   function startMatch() {
+    gameGen++; reviewPly = -1;
+    if (sfWorker) sfWorker.postMessage({ type: "cancel" });
+    $("reviewStatus").textContent = "";
     $("setupBackdrop").classList.add("hidden");
     $("summaryModal").classList.add("hidden");
     puzzleMode = false; gameOver = false; botThinking = false; premoveUci = "";
@@ -1085,7 +1269,7 @@
   $("btnStartPuzzles").onclick = () => startPuzzle(puzzleIdx);
   $("btnSetup").onclick = () => $("setupBackdrop").classList.remove("hidden");
   $("btnRematch").onclick = startMatch;
-  $("btnReview").onclick = () => $("summaryModal").classList.add("hidden");
+  $("btnReview").onclick = () => $("btnGameReview").click();
   $("btnPuzzles").onclick = () => startPuzzle(puzzleMode ? puzzleIdx + 1 : puzzleIdx);
   $("btnFlip").onclick = () => { flipped = !flipped; updateUI(); };
   $("btnTheme").onclick = () => { themeIdx = (themeIdx + 1) % THEMES.length; updateUI(); showToast("🎨 Theme: " + THEMES[themeIdx].name); };
@@ -1098,17 +1282,18 @@
     if (botEnabled && engine.turn === botColor && engine.undo()) { notes.pop(); evalHistory.pop(); }
     gameOver = false; $("summaryModal").classList.add("hidden"); updateUI();
   };
-  $("btnPredict").onclick = () => {
-    if (gameOver) return;
+  $("btnPredict").onclick = async () => {
+    if (gameOver || reviewPly >= 0) return;
     if (puzzleMode) { hintArrow = PUZZLES[puzzleIdx].sol; replyArrow = ""; showToast("💡 Try " + engine.uciToSan(hintArrow), "#38bdf8"); return; }
-    const res = searchBest(engine, 2, 0, true);
-    if (res) {
-      hintArrow = res.move; replyArrow = res.reply;
-      const mySan = engine.uciToSan(res.move);
-      let msg = `Best Move: ${mySan} (${res.move})`;
-      if (res.reply) {
-        const tmp = engine.clone(); tmp.applyRaw(res.move);
-        msg += `\nPredicted Reply: ${tmp.uciToSan(res.reply)} (${res.reply}) [dashed red]`;
+    showToast("🔮 Stockfish analyzing best move & reply...", "#38bdf8");
+    const res = await analyzePositionAsync(engine.toFen(), engine.turn === "w", 12, 2);
+    if (res && res.valid && res.bestMove) {
+      hintArrow = res.bestMove; replyArrow = res.predictedReply || "";
+      const mySan = engine.uciToSan(res.bestMove);
+      let msg = `Best Move (${res.engine} D${res.depth}): ${mySan} (${res.bestMove})`;
+      if (replyArrow) {
+        const tmp = engine.clone();
+        if (tmp.makeMove(res.bestMove)) msg += `\nPredicted Reply: ${tmp.uciToSan(replyArrow)} (${replyArrow}) [dashed red]`;
       }
       $("gradeBadge").textContent = "Predict"; $("gradeBadge").style.background = "#3b82f6";
       $("coachNote").textContent = msg;
@@ -1117,11 +1302,59 @@
     }
   };
 
+  // Full Stockfish MultiPV-2 Game Review across every move!
+  $("btnGameReview").onclick = async () => {
+    if (!notes.length) { showToast("Play some moves first to run Game Review!", "#f59e0b"); return; }
+    const curGen = gameGen;
+    $("summaryModal").classList.add("hidden");
+    showToast("🔍 Running Stockfish MultiPV-2 Game Review...", "#38bdf8");
+    for (let i = 0; i < notes.length; i++) {
+      if (curGen !== gameGen) return;
+      $("reviewStatus").textContent = `Reviewing ${i + 1}/${notes.length}...`;
+      const n = notes[i];
+      const pre = await analyzePositionAsync(n.fenBefore, n.mover === "w", 12, 2);
+      if (curGen !== gameGen) return;
+      const post = await analyzePositionAsync(n.fenAfter, n.mover !== "w", 12, 1);
+      if (curGen !== gameGen) return;
+      const sign = n.mover === "w" ? 1 : -1;
+      const g = classifyMove({
+        playedUci: n.uci, bestMove: pre.bestMove || "",
+        beforeCp: sign * (pre.cpWhite || 0), beforeMate: !!pre.isMate, beforeMateIn: sign * (pre.mateIn || 0),
+        afterCp: sign * (post.cpWhite || 0), afterMate: !!post.isMate, afterMateIn: sign * (post.mateIn || 0),
+        hasSecond: !!pre.hasSecondBest, secondCp: sign * (pre.secondBestCpWhite || 0),
+        secondMate: !!pre.secondBestIsMate, secondMateIn: sign * (pre.secondBestMateIn || 0),
+        isSacrifice: n.isSac, legalCount: n.legalCount, isBook: n.isBook
+      });
+      n.grade = g.label; n.sym = g.sym; n.color = g.color; n.acc = g.acc;
+      n.bestMove = pre.bestMove || "";
+      n.msg = (pre.bestMove && pre.bestMove !== n.uci) ? `${g.msg} Best: ${pre.bestMove}` : `${g.msg} (${n.san})`;
+      if (i + 1 < evalHistory.length && post.valid) evalHistory[i + 1] = post.cpWhite;
+      updateUI();
+    }
+    $("reviewStatus").textContent = "Review Complete ✓";
+    setReviewPly(0);
+    showToast("✅ Game Review Complete! Step through with ◀ ▶", "#22c55e");
+    sound.play("notify");
+  };
+
+  $("moveList").addEventListener("click", e => {
+    const tok = e.target.closest(".move-tok");
+    if (tok) setReviewPly(parseInt(tok.dataset.ply, 10));
+  });
+  $("btnNavStart").onclick = () => { if (notes.length) setReviewPly(0); };
+  $("btnNavPrev").onclick  = () => { if (notes.length) setReviewPly(reviewPly < 0 ? Math.max(0, notes.length - 2) : Math.max(0, reviewPly - 1)); };
+  $("btnNavNext").onclick  = () => { if (reviewPly >= 0) setReviewPly(reviewPly + 1); };
+  $("btnNavEnd").onclick   = () => setReviewPly(-1);
+
   window.addEventListener("keydown", e => {
     if (e.key === "h" || e.key === "H") $("btnPredict").click();
     else if (e.key === "t" || e.key === "T") $("btnTheme").click();
     else if (e.key === "f" || e.key === "F") $("btnFlip").click();
     else if (e.key === "m" || e.key === "M") $("btnSound").click();
+    else if (e.key === "ArrowLeft") $("btnNavPrev").click();
+    else if (e.key === "ArrowRight") $("btnNavNext").click();
+    else if (e.key === "Home") $("btnNavStart").click();
+    else if (e.key === "End") $("btnNavEnd").click();
   });
 
   updateUI();

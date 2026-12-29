@@ -661,7 +661,8 @@ void SearchEngine::clearTranspositionTable() {
 SearchResult SearchEngine::analyze(const ChessEngine& engine,
                                    int maxDepth,
                                    int timeLimitMs,
-                                   bool computeReply) {
+                                   bool computeReply,
+                                   bool computeSecondBest) {
     SearchResult res;
     auto legal = engine.allLegalMoves();
     if (legal.empty()) return res;
@@ -801,8 +802,42 @@ SearchResult SearchEngine::analyze(const ChessEngine& engine,
     if (computeReply && !res.bestMoveUci.empty()) {
         ChessEngine afterBest = engine;
         if (afterBest.makeMove(res.bestMoveUci) && afterBest.gameStatus() == GameStatus::Ongoing) {
-            SearchResult reply = analyze(afterBest, std::max(2, maxDepth - 1), std::max(45, timeLimitMs / 2), false);
+            SearchResult reply = analyze(afterBest, std::max(2, maxDepth - 1), std::max(45, timeLimitMs / 2), false, false);
             if (reply.valid) res.predictedReplyUci = reply.bestMoveUci;
+        }
+    }
+
+    if (computeSecondBest && legal.size() >= 2) {
+        // Compute second-best root move score for Chess.com-style Great (!) single-move gap detection
+        int best2MoverPov = -INF_SCORE;
+        bool best2Mate = false;
+        int best2MateInW = 0;
+        int best2CpW = 0;
+        bool found2 = false;
+        int subDepth = std::max(2, maxDepth - 2);
+        int perMoveMs = std::max(12, timeLimitMs / static_cast<int>(std::min<size_t>(legal.size(), 10)));
+        bool whiteToMove = (engine.turn() == Color::White);
+
+        for (const auto& u : legal) {
+            if (u == res.bestMoveUci) continue;
+            ChessEngine child = engine;
+            if (!child.makeMove(u)) continue;
+            SearchResult sub = analyze(child, subDepth, perMoveMs, false, false);
+            if (!sub.valid) continue;
+            int moverCp = whiteToMove ? sub.scoreCpWhitePov : -sub.scoreCpWhitePov;
+            if (!found2 || moverCp > best2MoverPov) {
+                found2 = true;
+                best2MoverPov = moverCp;
+                best2CpW = sub.scoreCpWhitePov;
+                best2Mate = sub.isMate;
+                best2MateInW = sub.mateIn;
+            }
+        }
+        if (found2) {
+            res.hasSecondBest = true;
+            res.secondBestCpWhitePov = best2CpW;
+            res.secondBestIsMate = best2Mate;
+            res.secondBestMateIn = best2MateInW;
         }
     }
     return res;

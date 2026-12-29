@@ -71,7 +71,11 @@
 
       <div class="stats-row">
         <span id="evalSummary">Eval: +0.00</span>
+        <span id="engineBadge" class="engine-badge">Engine: Loading...</span>
+      </div>
+      <div class="stats-row">
         <span id="accSummary">Accuracy — W: 100% | B: 100%</span>
+        <span id="reviewStatus" class="review-status"></span>
       </div>
 
       <!-- Coach Feedback Card -->
@@ -88,8 +92,15 @@
         <canvas id="evalGraphCanvas" width="320" height="64"></canvas>
       </div>
 
-      <!-- SAN Move History -->
+      <!-- SAN Move History + Ply Navigation -->
       <div id="moveList" class="move-list"></div>
+      <div class="nav-row">
+        <button id="btnNavStart" class="nav-btn" title="First Move (Home)">⏮</button>
+        <button id="btnNavPrev" class="nav-btn" title="Previous Move (Left)">◀</button>
+        <button id="btnNavNext" class="nav-btn" title="Next Move (Right)">▶</button>
+        <button id="btnNavEnd" class="nav-btn" title="Live Position (End)">⏭</button>
+        <button id="btnGameReview" class="nav-btn review-cta" title="Run Stockfish MultiPV-2 Game Review">🔍 Game Review</button>
+      </div>
 
       <!-- Control Grid -->
       <div class="controls-grid">

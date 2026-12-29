@@ -168,11 +168,27 @@ void UciClient::setSkillLevel(int level) {
     }
 }
 
+void UciClient::setMultiPV(int count) {
+    if (!connected_) return;
+    count = std::clamp(count, 1, 3);
+    if (count == currentMultiPv_) return;
+    currentMultiPv_ = count;
+    sendLine("setoption name MultiPV value " + std::to_string(count));
+    sendLine("isready");
+    std::string line;
+    while (readLine(line, 1000)) {
+        if (line == "readyok") break;
+    }
+}
+
 EngineReply UciClient::analyze(const std::vector<std::string>& historyUci,
                                bool whiteToMove,
-                               int moveTimeMs) {
+                               int moveTimeMs,
+                               int multiPv) {
     EngineReply reply;
     if (!connected_) return reply;
+
+    setMultiPV(multiPv);
 
     std::ostringstream pos;
     pos << "position startpos";
@@ -181,23 +197,38 @@ EngineReply UciClient::analyze(const std::vector<std::string>& historyUci,
         for (const auto& m : historyUci) pos << " " << m;
     }
     sendLine(pos.str());
-    sendLine("go movetime " + std::to_string(std::max(20, moveTimeMs)));
+    sendLine("go movetime " + std::to_string(std::max(25, moveTimeMs)));
 
     std::string line;
-    int lastScoreCp = 0;
-    bool lastIsMate = false;
-    int lastMateIn = 0;
-
     while (readLine(line, moveTimeMs + 2500)) {
         if (line.rfind("info ", 0) == 0) {
+            int pvIndex = 1;
+            auto mpvPos = line.find(" multipv ");
+            if (mpvPos != std::string::npos) {
+                std::istringstream iss(line.substr(mpvPos + 9));
+                iss >> pvIndex;
+            }
+            auto depthPos = line.find(" depth ");
+            int parsedDepth = 0;
+            if (depthPos != std::string::npos) {
+                std::istringstream iss(line.substr(depthPos + 7));
+                iss >> parsedDepth;
+            }
+
+            bool hasScore = false;
+            int scCp = 0;
+            bool scMate = false;
+            int scMateIn = 0;
+
             auto matePos = line.find(" score mate ");
             if (matePos != std::string::npos) {
                 std::istringstream iss(line.substr(matePos + 12));
                 int m = 0;
                 if (iss >> m) {
-                    lastMateIn = whiteToMove ? m : -m;
-                    lastScoreCp = (lastMateIn >= 0) ? 10000 : -10000;
-                    lastIsMate = true;
+                    scMateIn = whiteToMove ? m : -m;
+                    scCp = (scMateIn >= 0) ? 10000 : -10000;
+                    scMate = true;
+                    hasScore = true;
                 }
             } else {
                 auto cpPos = line.find(" score cp ");
@@ -205,18 +236,41 @@ EngineReply UciClient::analyze(const std::vector<std::string>& historyUci,
                     std::istringstream iss(line.substr(cpPos + 10));
                     int cp = 0;
                     if (iss >> cp) {
-                        lastScoreCp = whiteToMove ? cp : -cp;
-                        lastIsMate = false;
-                        lastMateIn = 0;
+                        scCp = whiteToMove ? cp : -cp;
+                        scMate = false;
+                        scMateIn = 0;
+                        hasScore = true;
+                    }
+                }
+            }
+
+            std::string parsedPv;
+            auto pvPos = line.find(" pv ");
+            if (pvPos != std::string::npos) {
+                parsedPv = line.substr(pvPos + 4);
+            }
+
+            if (hasScore) {
+                if (pvIndex == 1) {
+                    reply.scoreCpWhitePov = scCp;
+                    reply.isMate = scMate;
+                    reply.mateIn = scMateIn;
+                    if (parsedDepth > 0) reply.depth = parsedDepth;
+                    if (!parsedPv.empty()) reply.pvLine = parsedPv;
+                } else if (pvIndex == 2) {
+                    reply.hasSecondBest = true;
+                    reply.secondBestCpWhitePov = scCp;
+                    reply.secondBestIsMate = scMate;
+                    reply.secondBestMateIn = scMateIn;
+                    if (!parsedPv.empty()) {
+                        std::istringstream pss(parsedPv);
+                        pss >> reply.secondBestUci;
                     }
                 }
             }
         } else if (line.rfind("bestmove ", 0) == 0) {
             std::istringstream iss(line.substr(9));
             iss >> reply.bestMoveUci;
-            reply.scoreCpWhitePov = lastScoreCp;
-            reply.isMate = lastIsMate;
-            reply.mateIn = lastMateIn;
             reply.valid = !reply.bestMoveUci.empty() && reply.bestMoveUci != "(none)";
             return reply;
         }
