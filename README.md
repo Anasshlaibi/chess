@@ -1,5 +1,7 @@
 # ♚ Chess Coach Pro 3D
 
+> **🌐 Play Live in Your Browser (GitHub Pages):** https://anasshlaibi.github.io/chess/
+
 A dual-edition chess coaching & tactical AI suite featuring:
 - **Native Windows C++17 Desktop App** (`chess_coach_2d.exe` + `chess_coach.exe`) built with Win32 + GDI+ and zero external DLL dependencies.
 - **Playable Web Edition** (`docs/`) ready for instant hosting on **GitHub Pages** — play on any PC or mobile browser!
